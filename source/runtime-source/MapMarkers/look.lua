@@ -285,7 +285,10 @@ return function(R,C,M)
     local placeable='/Game/Blueprints/StaticProps/Placeable/BP_PlaceableStaticProp.BP_PlaceableStaticProp_C'
     C.scoped(function(s) return s.mode~='vanilla' and s.mode~='none' end).actors(placeable..':InitMaterialsBySavedIndices',placeable,function(actor)
         local info,def=M.marker(actor)
-        if info and M.shown(def) then M.look(actor,info) end
+        if not info then return end
+        -- (elsewhere nothing meets it, on every machine: the game sends a guest that a block is hidden, not that it
+        -- lets things through - live 11-21 guests ran into the hidden cauldron markers and the camera into them)
+        if M.shown(def) then M.look(actor,info) else actor:SetActorEnableCollision(false) end
     end)
     for _,method in ipairs({'SelectForEditing','UnselectFromEditing'}) do
         M.onEditor.post('/Game/Blueprints/StaticProps/Placeable/BP_PlaceableActor.BP_PlaceableActor_C:'..method,function(actor)
