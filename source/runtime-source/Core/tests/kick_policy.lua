@@ -8,13 +8,23 @@ local POSSESSED='/Script/Engine.PlayerController:ServerAcknowledgePossession'
 local CREATIVE='/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C'
 local MENU='/Game/UserInterface/WB_MainMenu.WB_MainMenu_C:Construct'
 local CREATE='/Script/OnlineSubsystemBlueprints.OnlineSessionSubsystemCreateSession:CreateSession'
+local game=dofile('review-tests/reflection/game.lua')
+local PLAYERSTATE='/Game/Blueprints/Player/B_PlayerState.B_PlayerState_C'
+local GAMESTATE='/Game/Blueprints/Core/B_GameState.B_GameState_C'
+local GAMEMODE='/Game/Blueprints/Core/B_GameMode.B_GameMode_C'
+local GAMEINSTANCE='/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C'
+local PLAYERCONTROLLER='/Game/Blueprints/Player/B_PlayerController.B_PlayerController_C'
+local WORLD='/Script/Engine.World'
 local now,timers,kicks,notices=0,{},{},{}
 function FName(s) return s end
 function FText(s) return s end
 function WitchItNativeUpdater() end
 function WitchItNativeUpdateFile() return true end
-local gm={}
-local gs={GetClass=function() return {GetFName=function() return {ToString=function() return 'B_GameState_C' end} end} end}
+-- (every game object has an address: the session tells its changes by them)
+local function object(class,o) o=o or {};local a=tostring(o):match('0x%x+') or tostring(o);function o:GetAddress() return a end;return game.stub(class,o) end
+local gm=object(GAMEMODE)
+local function classObject(name) return game.stub('/Script/CoreUObject.Class',{GetFName=function() return {ToString=function() return name end} end}) end
+local gs={GetAddress=function() return 'gs' end,GetClass=function() return classObject('B_GameState_C') end}
 function gs:SendGameMessageMulticast(text,target,kind)
  assert(target=='' and kind==12,'Use the native nameless announcement, without player chat filtering')
  notices[#notices+1]={text=text,at=now}
@@ -23,17 +33,21 @@ function gs:SendChatMessageMulticast(text,ps,channel,recipients)
  assert(channel==0 and type(recipients)=='table')
  self.mismatchChat={text=text,ps=ps}
 end
+game.stub(GAMESTATE,gs)
 local gp={}
 function gp:GetGameInstance(context) return context.gi or context end
 function gp:GetGameMode(context) return context.gm end
 function gp:GetGameState() return gs end
+game.stub('/Script/Engine.GameplayStatics',gp)
+local kismet=game.stub('/Script/Engine.KismetSystemLibrary',{GetProjectSavedDirectory=function() return '/unused' end,IsStandalone=function(_,w) return w~=nil and w.standalone==true end,IsServer=function(_,w) return w~=nil and w.server==true end})
+local version=game.stub('/Script/PropWitchHuntModule.ProjectVersionBlueprint',{GetProjectVersion=function() return '1.8.0' end,KickPlayer=function(_,mode,pc,reason)
+  assert(mode==gm);kicks[#kicks+1]={pc=pc,reason=reason};pc.kicked=true;return true
+ end})
 function StaticFindObject(path)
  if path:find('GameplayStatics',1,true) then return gp end
- if path:find('KismetSystemLibrary',1,true) then return {GetProjectSavedDirectory=function() return '/unused' end} end
+ if path:find('KismetSystemLibrary',1,true) then return kismet end
  assert(path=='/Script/PropWitchHuntModule.Default__ProjectVersionBlueprint')
- return {GetProjectVersion=function() return '1.8.0' end,KickPlayer=function(_,mode,pc,reason)
-  assert(mode==gm);kicks[#kicks+1]={pc=pc,reason=reason};pc.kicked=true;return true
- end}
+ return version
 end
 local function advance(ms)
  now=now+ms
@@ -42,13 +56,20 @@ local function advance(ms)
  end
 end
 local function runtime()
- local r={package_ids={'Core','UIKit','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus','PrivateCosmetics'},prepare_directory=function() end,json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua'),native={on_save=function() end,on_update=function() end},hooks={},events={},config={Core={VanillaServer=false,KickAfterSeconds=20}}}
+ local r={loaded=setmetatable({},{__index=function() return true end}),package_ids={'Core','UIKit','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus','PrivateCosmetics'},prepare_directory=function() end,json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua'),native={on_save=function() end,on_update=function() end},hooks={},events={},config={Core={VanillaServer=false,KickAfterSeconds=20}}}
  local function register(key,fn) r.hooks[key]=r.hooks[key] or {};table.insert(r.hooks[key],fn) end
  function r.pre(path,fn) register('pre'..path,fn) end
  function r.observe(path,fn) register('pre'..path,fn) end
  function r.post(path,fn) register('post'..path,fn) end
  function r.on(event,fn) r.events[event]=r.events[event] or {};table.insert(r.events[event],fn) end
- function r.emit(event,...) for _,fn in ipairs(r.events[event] or {}) do fn(...) end end
+ -- (the world and local player as the runtime follows them: Core's session reads them there)
+ local world,player
+ function r.local_player() return world,player end
+ function r.emit(event,...)
+  if event=='world_begin' then world,player=...,nil elseif event=='world_end' then world,player=nil,nil
+  elseif event=='local_player' then player=...;world=player:GetWorld() end
+  for _,fn in ipairs(r.events[event] or {}) do fn(...) end
+ end
  function r.call(phase,path,...) for _,fn in ipairs(r.hooks[phase..path] or {}) do fn(...) end end
  function r.valid(x) return x and x.valid~=false and x or nil end
  function r.settings(id,defaults)
@@ -66,9 +87,11 @@ local function runtime()
 end
 local function instance(host)
  local r=runtime()
- local gi={IsCurrentlyInMatch=true,NextMatchOptions={GetAddress=function() return 77 end,GameMode={GetFName=function() return {ToString=function() return 'B_HideAndSeekGameMode_C' end} end}}}
+ local gi=object(GAMEINSTANCE,{IsCurrentlyInMatch=true,NextMatchOptions={GetAddress=function() return 77 end,GameMode=classObject('B_HideAndSeekGameMode_C')}})
  gi.UsedMatchOptions=gi.NextMatchOptions
- local world={gi=gi,gm=host and gm or nil,GetFullName=function() return 'World /Game/Maps/Test.Test' end}
+ -- (the role is the world's network mode: a server this machine runs, or one it is connected to - not whether a game
+ -- mode is there, the old rule)
+ local world=object(WORLD,{gi=gi,gm=host and gm or nil,server=host,GetFullName=function() return 'World /Game/Maps/Test.Test' end})
  function world:GetOuter() return {GetFName=function() return {ToString=function() return '/Game/Maps/Test' end} end} end
  local c=make(r)
  -- Match Rules ++ says a modded session needs it (its package registers this).
@@ -84,13 +107,15 @@ for _,method in ipairs({'Initialize','ShowHUD','ShowTeamSelectionObjective','Sho
 end
 -- Session facts can settle after BeginPlay without changing the controller.
 -- Keep the historical guest UI refresh, after the cooked function completes.
-local uiPC={GetWorld=function() return hw end}
+local uiPC=object(PLAYERCONTROLLER,{GetWorld=function() return hw end})
 function gp:GetPlayerController() return uiPC end
+game.stub('/Script/Engine.GameplayStatics',gp)
 -- (the runtime follows the local player; Core's session takes it from there)
 function hr.local_player() return hw,uiPC end
-hgi.IsCurrentlyInMatch=false;hr.emit('world_begin',hw)
+-- (the role is the world's network mode: a menu world is standalone, a hosted one a server)
+hw.standalone=true;hgi.IsCurrentlyInMatch=false;hr.emit('world_begin',hw)
 assert(hc.session().role=='offline')
-hgi.IsCurrentlyInMatch=true
+hw.standalone=false;hgi.IsCurrentlyInMatch=true
 hr.call('post','/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C:ShowHUD',{})
 assert(hc.session().role=='host' and hc.session().pc==uiPC)
 local entries,advert={},{}
@@ -101,14 +126,14 @@ hr.call('pre',CREATE,{},hgi,{},'Game',{Settings=entries})
 local function identity() return J.decode(advert.WitchItModpack.Data.AsString) end
 assert(not identity().vanilla)
 local function connection(address,client)
- local pc={PlayerState={},gm=gm,gi=hgi,NetConnection={CurrentNetSpeed=20000,Driver={MaxClientRate=100000,MaxInternetClientRate=100000}},queued={}}
+ local pc={PlayerState=game.stub(PLAYERSTATE,{}),gm=gm,gi=hgi,NetConnection=game.stub('/Script/Engine.NetConnection',{CurrentNetSpeed=20000,Driver=game.stub('/Script/Engine.NetDriver',{MaxClientRate=100000,MaxInternetClientRate=100000})}),queued={}}
  function pc.NetConnection:IsValid() return true end
  function pc.NetConnection:GetAddress() return address end
  function pc:GetAddress() return address end
  function pc:HasAuthority() return true end
  function pc:IsA(class) assert(class==CREATIVE);return self.creative==true end
  function pc:IsLocalPlayerController() return false end
- function pc:GetWorld() return {IsValid=function() return true end,GetFullName=function() return 'World /Game/Maps/Test.Test' end} end
+ function pc:GetWorld() return game.stub(WORLD,{IsValid=function() return true end,GetFullName=function() return 'World /Game/Maps/Test.Test' end}) end
  function pc.PlayerState:GetOwner() return pc end
  function pc.PlayerState:GetPlayerName() return 'Guest '..address end
  function pc:ClientSetWasKicked(reason) assert(reason=='None');self.kickNotice=true end
@@ -121,7 +146,7 @@ local function connection(address,client)
   self.delay=false;local pending=self.queued;self.queued={}
   for _,text in ipairs(pending) do client.r.call('post',PC..'ClientSetRevisionNumber',client.pc,text) end
  end
- return pc
+ return game.stub(PLAYERCONTROLLER,pc)
 end
 local function guest(address)
  local r,c,w,gi=instance(false)
@@ -133,6 +158,7 @@ local function guest(address)
  local g={r=r,c=c,pc=pc}
  local remote=connection(address,g);g.remote=remote
  function pc:ExecuteConsoleCommandFromClient(text) hr.call('post',PC..'ExecuteConsoleCommandFromClient',remote,text) end
+ game.stub(PLAYERCONTROLLER,pc)
  return g
 end
 local function joined(pc) hr.emit('player_joined',pc.PlayerState) end
@@ -186,7 +212,7 @@ g.r.call('post',MENU);assert(g.c.mods.refusal.text==reason,'Menu reset retains t
 local silent=guest(13);joined(silent.remote);ready(silent.remote)
 advance(30000);assert(not silent.remote.kicked)
 -- Creative: nothing is announced or scheduled for any guest, possessed or not.
-hgi.UsedMatchOptions={GetAddress=function() return 78 end,GameMode={GetFName=function() return {ToString=function() return 'B_CreativeGameMode_C' end} end}}
+hgi.UsedMatchOptions={GetAddress=function() return 78 end,GameMode=classObject('B_CreativeGameMode_C')}
 hr.call('pre',CREATE,{},hgi,{},'Game',{Settings=entries})
 local creative=connection(11);creative.creative=true;joined(creative)
 loaded(creative,true);ready(creative);hr.call('post',POSSESSED,creative,nil);hr.call('post',POSSESSED,creative,{});advance(30000)
@@ -201,7 +227,7 @@ assert(not creativeKnown.remote.kicked and #notices==0)
 -- and a mark), so vanilla searches and lists leave it out; back to the game's own for a vanilla server.
 local map={VersionNumber={Data={Type=6,AsString='1.8.0'},AdvertisementType=3,ID=7},GameMode={Data={Type=6,AsString='Fill a Pot'},AdvertisementType=3,ID=8}}
 -- (user 10-07) a mod's mode is listed under the mod's name
-hr.test_owner='FillAPotPlus';hc.map.module('fapp',{mode=true,selected=function() return true end});hr.test_owner='Core'
+hr.test_owner='FillAPotPlus';hc.modes.register('fapp',{selected=function() return true end,plays=function() return false end});hr.test_owner='Core'
 local listed={}
 function listed:Contains(k) return map[k]~=nil end
 function listed:Find(k) return {get=function() return map[k] end} end
@@ -237,7 +263,7 @@ hr.call('pre',JOIN,hgi)
 assert(frame[S..'[PS5Exclusive].Data.AsBool']==false and frame[S..'[XBLExclusive].Data.AsBool']==false,'a modded player joins a modded server')
 assert(hc.mods.refusal==nil,'the same mods: joined')
 -- A host requiring a mod this game lacks (user 11-20: a Steam join failed without a word): refused here, with the reason.
-local other=J.decode(same);other.packages.examplemod='0.1.0';other.required.examplemod='0.1.0';other.require_modpack=true
+local other=J.decode(same);other.packages.examplemod='0.1.0';other.required.examplemod='0.1.0'
 frame[S..'[WitchItModpack].Data.AsString']=J.encode(other)
 local skipped=false
 for _,fn in ipairs(hr.hooks['pre'..JOIN]) do if fn(hgi)==true then skipped=true end end
@@ -246,4 +272,11 @@ hc.mods.refusal=nil
 frame={[S..'[PS5Exclusive].Data.AsBool']=true};hr.call('pre',JOIN,hgi)
 assert(frame[S..'[PS5Exclusive].Data.AsBool']==true,'a really console-only server stays as the game sees it')
 hr.native.frame=savedNative
+-- A session keeps its set of mods to its end (user 29.11): the Match mods list changes only outside a session.
+hr.call('pre',CREATE,{},hgi,{},'Game',{Settings=entries})
+assert(not hc.mods.match_editable(),'hosting: the set of mods is fixed')
+hc.mods.set_match_off('ExampleMod',true);assert(not hc.mods.match_off.ExampleMod,'hosting: a mod is not left out mid-session')
+hr.call('post',MENU)
+assert(hc.mods.match_editable(),'back in the main menu: the next session may choose')
+hc.mods.set_match_off('ExampleMod',true);assert(hc.mods.match_off.ExampleMod,'outside a session a mod is left out');hc.mods.set_match_off('ExampleMod',false)
 print('PASS native gameplay/load announcement/countdown, immediate mismatch/refusal, per-world snapshots, cancellation and host/vanilla/setting scope')

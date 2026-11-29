@@ -1,4 +1,13 @@
 -- Real UIKit/FAP callbacks, in registration order, including nested native mode updates.
+local game=dofile('review-tests/reflection/game.lua')
+-- What a node stands for: the screen (WB_Custommatch), its cooked rows and buttons, and the engine's panels it is placed in.
+local WIDGETS={'/Script/UMG.UserWidget','/Script/UMG.PanelWidget','/Script/UMG.TextBlock','/Script/UMG.Button','/Script/UMG.SizeBox',
+    '/Game/UserInterface/UIElements/WB_CheckBoxWithLabel.WB_CheckBoxWithLabel_C',
+    '/Game/UserInterface/UIElements/WB_SliderWithEditableLabel.WB_SliderWithEditableLabel_C',
+    '/Game/UserInterface/UIElements/WB_ComboBoxWithLabel.WB_ComboBoxWithLabel_C',
+    '/Game/UserInterface/UIElements/WB_TabButton.WB_TabButton_C'}
+local function with(class) local list={table.unpack(WIDGETS)};list[#list+1]=class;return list end
+local SLOTS={'/Script/UMG.VerticalBoxSlot','/Script/UMG.HorizontalBoxSlot'}
 local hooks, queue, listeners, settings, saves = {}, {}, {}, {}, 0
 local custom='/Game/UserInterface/Play/WB_Custommatch.WB_Custommatch_C:'
 local selection='BndEvt__ComboBox_GameMode_K2Node_ComponentBoundEvent_0_OnSelectionChanged__DelegateSignature'
@@ -30,7 +39,7 @@ local function node()
     function w:GetAddress() return self.id end
     function w:GetFName() return self.name or tostring(self.id) end
     function w:GetParent() return self.parent end
-    function w:GetClass() return {GetFName=function() return {ToString=function() return 'class' end} end} end
+    function w:GetClass() return game.stub('/Script/CoreUObject.Class',{GetFName=function() return {ToString=function() return 'class' end} end}) end
     function w:GetChildrenCount() return #self.children end
     function w:GetVisibility() return self.visibility end
     function w:GetAllChildren() return self.children end
@@ -49,7 +58,8 @@ local function node()
     function w:SetWidthOverride(value) self.width=value end
     function w.Slot:SetHorizontalAlignment() end
     function w.Slot:SetVerticalAlignment() end
-    return w
+    game.stub(SLOTS,w.Slot)
+    return game.stub(WIDGETS,w)
 end
 local I={play='/Game/UserInterface/Play/',managers='',resets={},destructors={}}
 function I.id(w) return w.id end
@@ -115,8 +125,7 @@ function S.host() return false end
 function S.modeChanged() end
 dofile('candidate/runtime-source/Core/tests/lib/mods.lua')(R)
 R.test_owner='FillAPotPlus'   -- (the mode's name is its mod's)
-dofile('candidate/runtime-source/Core/tests/lib/rules.lua')(S.R,S.C)
-dofile('candidate/runtime-source/UIKit/rules.lua')(R,C,U,I)
+S.RK=dofile('candidate/runtime-source/RulesKit/tests/lib.lua')(S.R,S.C,U,I)
 dofile('candidate/runtime-source/FillAPotPlus/rules.lua')(S)
 U.menu_entry('WB_Custommatch','Button_Create','Match Rules +',function() end)
 local screen=node()
@@ -125,16 +134,17 @@ local bar,rows=node(),node()
 screen.Button_Create=node();bar:AddChild(screen.Button_Create)
 screen.CheckBox_DisableStartTimer=node();rows:AddChild(screen.CheckBox_DisableStartTimer)
 screen.ComboBox_TeamChoice=node();rows:AddChild(screen.ComboBox_TeamChoice)
-screen.ComboBox_TeamChoice.DescriptiveLabelText={text='Team Choice',GetText=function(self) return self.text end,SetText=function(self,v) self.text=v end}
+screen.ComboBox_TeamChoice.DescriptiveLabelText=game.stub('/Script/UMG.TextBlock',{text='Team Choice',GetText=function(self) return self.text end,SetText=function(self,v) self.text=v end})
 screen.Slider_RequiredPlayersPerTeam=node();rows:AddChild(screen.Slider_RequiredPlayersPerTeam)
 screen.Slider_WitchLives=node();screen.Slider_WitchLives.rows=true;rows:AddChild(screen.Slider_WitchLives)
-screen.CheckBox_IdleKick=node();rows:AddChild(screen.CheckBox_IdleKick)
-local function gameMode(name) return {GetFName=function() return {ToString=function() return name end} end} end
-screen.ComboBox_GameMode={SelectedOption='Fill a Pot (Experimental)',SelectedOptionLabel={SetText=function(self,v) self.text=v end}}
+screen.CheckBox_EnableIdleKick=node();rows:AddChild(screen.CheckBox_EnableIdleKick)
+local function gameMode(name) return game.stub('/Script/CoreUObject.Class',{GetFName=function() return {ToString=function() return name end} end}) end
+screen.ComboBox_GameMode=game.stub('/Game/UserInterface/UIElements/WB_ComboBoxWithLabel.WB_ComboBoxWithLabel_C',{SelectedOption='Fill a Pot (Experimental)',SelectedOptionLabel=game.stub('/Script/UMG.TextBlock',{SetText=function(self,v) self.text=v end})})
 screen.NextMatchOptions={MapData={file='RandomMapCycle'},GetAddress=function() return 1000 end,GameMode=gameMode('B_HideAndSeekGameMode_C')}
 for _,method in ipairs({'SetGameModeDefaultValues','UpdateWidgetVisibility','UpdateLayoutComboBox','LoadCustomMatchOptions'}) do
     screen[method]=function(self) emit(custom..method,self) end
 end
+game.stub(with('/Game/UserInterface/Play/WB_Custommatch.WB_Custommatch_C'),screen)
 local made=false
 local function check(plus)
     local state=I.state(screen)
@@ -145,7 +155,7 @@ local function check(plus)
     assert(screen.ComboBox_GameMode.SelectedOption=='Fill a Pot (Experimental)')
     -- Fill a Pot+'s own choices in a second column, the game's rows below its Witch lives in the
     -- first; any other mode has the game's rows where they were.
-    local team,idle=screen.ComboBox_TeamChoice,screen.CheckBox_IdleKick
+    local team,idle=screen.ComboBox_TeamChoice,screen.CheckBox_EnableIdleKick
     -- (the column is made the first time Fill a Pot+ is chosen on the screen; before, the game's rows as made)
     assert(not made and idle.parent==rows or idle.parent.parent and idle.parent.parent.parent==rows,'The game\'s rows in the first column')
     if plus then made=true;assert(idle.parent.parent.parent==rows,'Fill a Pot+ chosen: its column made') end
@@ -182,6 +192,7 @@ select('B_HideAndSeekGameMode_C',false)
 assert(not checkbox.checked and not settings.Core.VanillaServer and saves>0,'Remembered false is preserved')
 settings.Core.VanillaServer=true
 session.gi.GetAddress=function()return 1 end
+game.stub('/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C',session.gi)
 session.role='host';session.is_vanilla_session=false
 for _,fn in ipairs(listeners) do fn(session) end
 assert(not checkbox.enabled and not checkbox.checked,'Hosting paints the locked session policy')
@@ -204,6 +215,7 @@ local creative='/Game/UserInterface/CreativeMode/WB_CreativeGame.WB_CreativeGame
 local dialog=node()
 local creative_rows=node()
 dialog.CheckBox_Public=node();creative_rows:AddChild(dialog.CheckBox_Public)
+game.stub(with('/Game/UserInterface/CreativeMode/WB_CreativeGame.WB_CreativeGame_C'),dialog)
 session.role='offline'
 emit(creative,dialog)
 local choice=I.state(dialog).creative_vanilla.widget
@@ -220,6 +232,7 @@ choice.opts.on_change(true)
 emit(creative,dialog)
 assert(#creative_rows.children==2 and choice.checked,'Reopening cached Creative dialog restores choice without another row')
 local another=node();another.CheckBox_Public=node();node():AddChild(another.CheckBox_Public)
+game.stub(with('/Game/UserInterface/CreativeMode/WB_CreativeGame.WB_CreativeGame_C'),another)
 emit(creative,another)
 assert(I.state(another).creative_vanilla.widget.checked,'New Creative dialog restores the saved choice')
 print('PASS Creative native row, separate default and saved preference, cached and new dialog construction')

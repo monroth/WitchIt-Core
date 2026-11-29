@@ -1,8 +1,9 @@
--- The mods' rules, in one format and with one owner. A mod declares its rules; Core keeps their
--- values, sends them to guests, saves them with the game's rules files (C.saved_rules), keeps them
--- per game mode (C.memory) and gives them to rules codes. UIKit shows each rule where it belongs.
+-- The mods' rules, in one format and with one owner. A mod declares its rules; RulesKit keeps their
+-- values, sends them to guests (Core's channel), saves them with the game's rules files (files.lua), keeps
+-- them per game mode (a part of Core's memory) and gives them to rules codes; screens.lua and tabs.lua show
+-- each rule where it belongs. Mods reach it as R.packages.RulesKit (K below).
 --
---   C.rules.declare(pkg, specs)   specs: a list of rules of one mod (its package id):
+--   K.declare(pkg, specs)         specs: a list of rules of one mod (its package id):
 --       key, label, help (a tooltip), kind ('bool', 'number' or 'text'), initial;
 --       numbers: min, max (what is accepted: only where a value outside means nothing; none for
 --       no limit), sliderMin, sliderMax (the usual range the slider shows), step,
@@ -11,20 +12,25 @@
 --       page: where it is shown ('general', 'hunters', 'witches', 'skill:<type>', 'powerup:<type>',
 --       'tab' (the mod's own rules tab), 'none' (the mod shows it itself));
 --       live: a change applies at once (others from the next match, or at once where the game
---       allows live rule editing).
---   C.rules.get(pkg, key)          the value in force (the host's; a guest's copy of the host's)
---   C.rules.shown(pkg, key)        the value the rules screens show (the host's edits; a guest: the
+--       allows live rule editing);
+--       setup: a choice of how the host sets the match up (a row of the Custom Match screen), not a
+--       rule players pass around: rules files, codes and offers leave it out and keep it as it is,
+--       and the Game Rules' resets leave it alone (user 11-21).
+--   K.get(pkg, key)                the value in force (the host's; a guest's copy of the host's)
+--   K.shown(pkg, key)              the value the rules screens show (the host's edits; a guest: the
 --                                  host's, or their own rules in "My rules")
---   C.rules.set(pkg, key, value)   a change from a rules screen (the host's, or a guest's own rules)
---   C.rules.editable()             whether the rules screens may change rules now
---   C.rules.mine(on)               a guest's view: their own rules (true) or the match's
---   C.rules.specs(pkg), C.rules.packages(), C.rules.on_change(fn(pkg, key)),
---   C.rules.on_declare(fn(pkg, specs))  (also for mods declared before)
---   C.rules.apply()                the edited rules come into force (a hosted session's start and each match's do it)
---   C.rules.reset(page)            the rules the screens may change back to their initial values: all, or
+--   K.set(pkg, key, value)         a change from a rules screen (the host's, or a guest's own rules)
+--   K.editable()                   whether the rules screens may change rules now
+--   K.mine(on)                     a guest's view: their own rules (true) or the match's
+--   K.specs(pkg), K.packages(), K.on_change(fn(pkg, key)),
+--   K.on_declare(fn(pkg, specs))   (also for mods declared before)
+--   K.apply()                      the edited rules come into force (a hosted session's start and each match's do it)
+--   K.reset(page)                  the rules the screens may change back to their initial values: all, or
 --                                  those shown on one page ('skill:<type>', 'powerup:<type>', ...)
-return function(R, C)
-    local B = {}
+--   K.sections(), K.load_sections(value, why)  every mod's rules as sections (pkg -> its changed values)
+--                                  and back (a mod with no section: its defaults) - rules files and codes,
+--                                  setup rules not among them; why: what loads them, for the log
+return function(R, C, B)
     local declared = {}    -- pkg -> {list = specs, by = key -> spec}
     local order = {}       -- packages in declaration order
     local edited = {}      -- pkg -> key -> value (the host's)
@@ -74,13 +80,12 @@ return function(R, C)
             table.sort(keys)
             if #keys > 0 then parts[#parts + 1] = pkg .. ' {' .. table.concat(keys, ', ') .. '}' end
         end
-        C.state('Core', 'Mod rules in force', #parts > 0 and table.concat(parts, '; ') or 'all at their defaults')
+        C.state('RulesKit', 'Mod rules in force', #parts > 0 and table.concat(parts, '; ') or 'all at their defaults')
     end
     local function publish()
-        if host() and C.session().role == 'host' then inForce(); C.net.publish('core.rules', active) end
+        if host() and C.session().role == 'host' then inForce(); C.net.publish('ruleskit.rules', active) end
     end
-    C.net.watch('core.rules', function(value)
-        if not C.mods.host_mode() then return end   -- (a guest's only: known from joining, not the session's role)
+    C.net.watch('ruleskit.rules', function(value)
         remote = {}
         for pkg, section in pairs(type(value) == 'table' and value or {}) do remote[pkg] = clean(pkg, section) end
         inForce()
@@ -99,10 +104,9 @@ return function(R, C)
         declared[pkg] = d
         order[#order + 1] = pkg
         edited[pkg], active[pkg] = {}, {}
-        -- Saved with the game's rules files and per game mode, like every mod's rules.
-        local owner = {save = function() return B.section(pkg) end, load = function(section) B.load(pkg, section) end}
-        C.saved_rules.register(pkg, owner)
-        C.memory.register(pkg, owner)
+        -- Kept per game mode (Core's memory: one set for every mode while Rules per mode is off).
+        C.memory.register(pkg, {save = function() return B.section(pkg) end, load = function(section) B.load(pkg, section) end,
+            shared = function() return not C.memory.rules_per_mode() end})
         for _, fn in ipairs(declares) do fn(pkg, specs) end
     end
     function B.on_declare(fn)
@@ -162,11 +166,34 @@ return function(R, C)
         publish()
         changed(pkg)
     end
+    -- (the setup rules stay out of what is passed around, and keep their values when it comes back)
+    function B.sections()
+        local out = {}
+        for _, pkg in ipairs(order) do
+            out[pkg] = B.section(pkg)
+            for key in pairs(out[pkg]) do if declared[pkg].by[key].setup then out[pkg][key] = nil end end
+        end
+        return out
+    end
+    function B.load_sections(value, why)
+        local with = {}
+        for _, pkg in ipairs(order) do if value[pkg] then with[#with + 1] = pkg end end
+        R.log('RulesKit', 'Mod rules loaded (%s): %s', tostring(why), #with > 0 and 'sections of '..table.concat(with, ', ')..', the others at their defaults' or 'every mod at its defaults')
+        for _, pkg in ipairs(order) do
+            local section, kept = {}, B.section(pkg)
+            for key, v in pairs(type(value[pkg]) == 'table' and value[pkg] or {}) do
+                local spec = declared[pkg].by[key]
+                if spec and not spec.setup then section[key] = v end
+            end
+            for key, v in pairs(kept) do if declared[pkg].by[key].setup then section[key] = v end end
+            B.load(pkg, section)
+        end
+    end
     function B.reset(page)
         if not B.editable() then return end
         for _, pkg in ipairs(order) do
             for _, spec in ipairs(declared[pkg].list) do
-                if page == nil or spec.page == page then B.set(pkg, spec.key, spec.initial) end
+                if not spec.setup and (page == nil or spec.page == page) then B.set(pkg, spec.key, spec.initial) end
             end
         end
     end
@@ -184,5 +211,4 @@ return function(R, C)
         if s.role == 'host' then publish() end
         if C.owns(s) then remote, draft, mine = {}, {}, false end
     end)
-    return B
 end

@@ -1,18 +1,20 @@
 -- The player's match settings: two switches of Core (user 11-21: two settings, not one; the second only
 -- about the game's Match Rules + rules):
---   Each game mode of Custom Match always keeps what its screen shows - its controls' values and its map
---     (user 11-21: the modes' settings differ, their sets do); Creative keeps its own.
+--   Each game mode of Custom Match always keeps what its screen shows - its controls' values, its "Use Password" check box (never the password), and what mods
+--     keep with them: its map (MapKit), its rules (RulesKit, Match Rules ++; user 11-21: the modes' settings differ, their sets do);
+--     Creative keeps its own.
 --   Remember settings (Core's RememberSettings): all that is kept lasts between launches - the first time a
 --     screen opens in a launch it is as last hosted. Off: kept until the game quits.
 --   Rules per mode (RulesPerMode): each mode keeps its own Match Rules + rules (every mod's
---     rules, owners registered here); off: all modes share one set. Kept between launches with Remember
---     settings, else this launch only.
---   C.memory.on()                 whether anything is kept (either switch)
+--     rules: their parts say shared() while it is off); off: all modes share one set. Kept between launches
+--     with Remember settings, else this launch only.
 --   C.memory.rules_per_mode() / set_rules_per_mode(on)   the second switch
 --   C.memory.keep(key,value)      keep a screen's own choice (while on); C.memory.kept(key)
---   C.memory.register(id,owner)   a mod's rules of a mode: owner.save(options,mode) -> rules (mode: the game
---                                 mode's path the record is for - the options may already show the next one), owner.load(rules or nil,
---                                 options): options, the match options the screen's mode is kept from and brought to
+--   C.memory.register(id,part)    what a mod keeps of a Custom Match mode: part.save(options,mode) -> value (mode:
+--                                 the game mode's path the record is for - the options may already show the next
+--                                 one), part.load(value or nil, options, gi); part.shared(): the value is the one all
+--                                 modes share now. options: the match options the screen's mode is kept from and
+--                                 brought to (a save game, not a world's object: gi is the game instance). Parts come back in the order registered.
 --   C.memory.shown_by(control,fn)  a game's control a mod hides and shows its option itself:
 --                                 fn(w) -> whether the mod's control stands in for it on screen w
 --   C.memory.switch(w,change)     the Custom Match screen's mode changes by a mod's control: change()
@@ -20,7 +22,6 @@
 return function(R,C)
     local config=C.mods.config
     local M={}
-    local LAYOUT,MAP=C.LAYOUT.file,C.MAP.file
     -- Each control of a screen and the option it sets. A control the screen hides for the mode is
     -- not kept, so a hidden value (Tournament in Fill a Pot) never comes back.
     local CONTROLS={
@@ -37,7 +38,6 @@ return function(R,C)
     local text=R.text
     local standins={}   -- game control -> fn(w): a mod's control shows its option instead
     function M.shown_by(control,fn) standins[control]=fn end
-    function M.on() return true end
     function M.rules_per_mode() return config.RulesPerMode==true end
     function M.set_rules_per_mode(on) config.RulesPerMode=on;R.save_settings('Core') end
     local function lasting() return config.RememberSettings==true end
@@ -47,17 +47,17 @@ return function(R,C)
     local function kept()
         local store
         if lasting() then config.remembered=config.remembered or {};store=config.remembered else store=session end
-        store.modes=store.modes or {}
+        store.modes=store.modes or {};store.shared=store.shared or {}
         return store
     end
     local function save() if lasting() then R.save_settings('Core') end end
-    function M.keep(key,value) if M.on() then kept()[key]=value;save() end end
-    function M.kept(key) return M.on() and kept()[key] or nil end
+    function M.keep(key,value) kept()[key]=value;save() end
+    function M.kept(key) return kept()[key] end
     R.options(function(rows,U)
         -- (the report with this moment's state, from the game's own Settings - reachable in a match from the pause
         -- menu without leaving the server; user 11-21: only the main menu had it)
         local report=U.button(rows,{label='Save report',tooltip='Saves the logs and the state of this moment to Downloads: press it when something goes wrong, without leaving the match.',
-            on_click=function() R.log('Core','Saving a report from Settings');U.message('Bug report','Saved to:\n'..C.save_report()..'\n\nSend this file to the mod author.') end})
+            on_click=U.save_report})
         return {report,(U.checkbox(rows,{label='Remember settings',value=lasting(),
             tooltip='Each game mode\'s Custom Match settings and map, and Creative\'s, stay as you left them after a restart. Off: they are kept until you quit the game.',on_change=function(on)
             -- (what was kept goes on: to the file when on, to this launch only when off)
@@ -68,12 +68,13 @@ return function(R,C)
             tooltip='Each game mode keeps its own Match Rules + rules: changing them in one mode does not change the others. Off: all modes use the same rules.',
             on_change=function(on) M.set_rules_per_mode(on) end}))}
     end)
-    local owners={}
-    function M.register(id,owner) owners[id]=owner end
+    local parts={}
+    function M.register(id,part) part.id=id;parts[#parts+1]=part end
+    local function shared(part) return part.shared~=nil and part.shared() end
     -- A mode: the game's mode and the mod mode its options choose (Fill a Pot and Fill a Pot+ are two).
     local function path(options) return options.GameMode:GetFullName():match('(%S+)$') end
     function M.mode_key(options)
-        local chosen=C.map.chosen(options)
+        local chosen=C.modes.chosen(options)
         return path(options)..(chosen and '+'..chosen or '')
     end
     -- The record a mode is kept in: its own (Each mode) or the one all modes share.
@@ -83,44 +84,50 @@ return function(R,C)
     -- the Fill a Pot+ record lost all but two of its values - the screen then opened with the game's own).
     -- mode: the game mode's path the record is for (live 11-20: kept as the mode changes, the options
     -- already held the new mode, and Match Rules ++ marked Fill a Pot+'s rules Hunt a Hag's).
+    -- The "Use Password" check box is no match option: the game reads it from the Custom Match screen's own box as it
+    -- hosts, and a new screen (each world's) starts with it off - so it is kept with its mode's record like the options
+    -- and put back. The password itself is never kept (user 11-22: no secret on disk; it is typed each time, as in the
+    -- game).
+    local function password_check(w) return w.CheckBoxField_Password end
+    local function read_password(w,old)
+        local field=password_check(w)
+        if not field:IsVisible() then return old and old.password end
+        return field.CheckBox:IsChecked()
+    end
+    -- record nil or without it (a mode never kept): the check box stays as it is.
+    local function put_password(w,record)
+        local on=record and record.password
+        if on==nil then return end
+        password_check(w).CheckBox:SetIsChecked(on)
+    end
     local function snapshot(which,w,options,old,mode)
         -- (Creative's mode is the game's own, and its map and saved layout are the ones just picked in its
-        -- list before its screen opens: only a Custom Match record keeps a mode, a map and a layout)
+        -- list before its screen opens: only a Custom Match record keeps a mode and the mods' parts)
         local match=which=='match'
-        local record={mode=match and (mode or path(options)) or nil,vanilla=config[C.mods.VANILLA[which].key],map=match and text(options.MapData[MAP]) or nil,fields={},rules={}}
-        if match and options.CustomMapSelected then record.layout=text(options.LayoutData[LAYOUT]) end
+        local record={mode=match and (mode or path(options)) or nil,vanilla=config[C.mods.VANILLA[which].key],fields={},parts={}}
         for control,name in pairs(CONTROLS[which]) do
             if w[control]:IsVisible() or standins[control] and standins[control](w) then record.fields[name]=options[name]
             elseif old and old.fields then record.fields[name]=old.fields[name] end
         end
-        if which=='match' then
-            for id,owner in pairs(owners) do record.rules[id]=owner.save(options,record.mode) end
-            if not M.rules_per_mode() then kept().rules=record.rules end   -- (the one set all modes share)
+        if match then
+            record.password=read_password(w,old)
+            for _,part in ipairs(parts) do
+                local value=part.save(options,record.mode)
+                record.parts[part.id]=value
+                if shared(part) then kept().shared[part.id]=value end   -- (the one value all modes share)
+            end
         end
         return record
     end
-    -- record nil: a mode never kept (its controls as the game sets them, the mods' rules their defaults).
+    -- record nil: a mode never kept (its controls as the game sets them, the mods' parts their defaults).
     local function bring(which,gi,options,record)
-        record=record or {fields={},rules={}}
+        record=record or {fields={},parts={}}
         if record.vanilla~=nil then C.mods.set_vanilla(which,record.vanilla) end
         for _,name in pairs(CONTROLS[which]) do
             if record.fields[name]~=nil then options[name]=record.fields[name] end
         end
-        local manager=gi.MapManager
-        local map=which=='match' and record.map and manager.MapDataByFileName:Contains(record.map) and manager.MapDataByFileName:Find(record.map):get()
-        if which=='match' and record.map and not map then R.log('Core','Remembered map %s not found - the game\'s own map',tostring(record.map)) end
-        local layout
-        if which=='match' and record.layout then
-            -- (saved maps are known once the game reads their folder)
-            manager:SetLayoutDataByFileName()
-            if manager.LayoutDataByFileName:Contains(record.layout) then
-                layout=manager.LayoutDataByFileName:Find(record.layout):get()
-            end
-        end
-        if map or layout then C.catalog.choose(options,map or options.MapData,layout) end
         if which=='match' then
-            local rules=M.rules_per_mode() and record.rules or kept().rules or {}
-            for id,owner in pairs(owners) do owner.load(rules[id],options) end
+            for _,part in ipairs(parts) do part.load((shared(part) and kept().shared or record.parts or {})[part.id],options,gi) end
         end
     end
     local function target(which,gi) return which=='creative' and gi.CreativeMatchOptions or gi.NextMatchOptions end
@@ -128,7 +135,6 @@ return function(R,C)
     local screens={}
     -- Hosting: the mode as hosted, and which was hosted last.
     R.pre('/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C:HostGame',function(gi)
-        if not M.on() then return end
         local which=gi.UsedMatchOptions:GetAddress()==gi.CreativeMatchOptions:GetAddress() and 'creative' or 'match'
         local w=R.valid(screens[which])
         if not w then return end
@@ -146,10 +152,10 @@ return function(R,C)
         local store=kept()
         local record=which=='creative' and store.creative or store.last and store.modes[store.last]
         if not record then C.state('Core','Remembered '..which,'nothing kept yet - the game\'s own settings');return end
-        R.log('Core','Bringing back %s settings (mode %s, map %s)',which,tostring(record.mode),tostring(record.map))
+        R.log('Core','Bringing back %s settings (mode %s)',which,tostring(record.mode))
         local gi=GP:GetGameInstance(w)
         local options=target(which,gi)
-        local mode=which=='match' and R.valid(R.native.load_asset(record.mode))
+        local mode=which=='match' and R.asset(record.mode)
         if mode then options:SetGameMode(mode) else R.log('Core','Remembered mode %s not loaded - the game\'s own mode',tostring(record.mode)) end
         bring(which,gi,options,record)
         -- (user 11-20: the screen opened with the game's defaults; the log tells what was brought)
@@ -168,7 +174,6 @@ return function(R,C)
         to.SpectatorsCanSeeWitches=from.SpectatorsCanSeeWitches
     end
     R.pre('/Game/UserInterface/Play/WB_Play.WB_Play_C:BndEvt__CreativeMode_K2Node_ComponentBoundEvent_1_Clicked__DelegateSignature',function(w)
-        if not M.on() then return end
         local gi=GP:GetGameInstance(w)
         copy(gi.CustomMatchOptions,gi.NextMatchOptions)
         away=true
@@ -179,7 +184,7 @@ return function(R,C)
         if not away or state~=7 and state~=9 and state~=1 then return end
         away=false
         local gi=GP:GetGameInstance(ui)
-        if M.on() then copy(gi.NextMatchOptions,gi.CustomMatchOptions) end
+        copy(gi.NextMatchOptions,gi.CustomMatchOptions)
     end)
     local custom='/Game/UserInterface/Play/WB_Custommatch.WB_Custommatch_C:'
     -- The game's own loader shows every option of the screen but these two: their boxes stay as
@@ -190,11 +195,10 @@ return function(R,C)
     local function showing(w) shown=text(w.ComboBox_GameMode.SelectedOption) end
     R.post(custom..'LoadCustomMatchOptions',function(w)
         showing(w)
-        if not M.on() then return end
         for _,box in ipairs(UNSHOWN) do w[box]:SetIsCheckedWithoutEvent(w.NextMatchOptions[CONTROLS.match[box]]==true) end
     end)
     local current   -- {key, mode, screen}: the mode the Custom Match screen shows
-    local function ours(w) return not w.InGame and M.on() end
+    local function ours(w) return not w.InGame end
     R.pre(custom..'Construct',function(w)
         if w.InGame then return end
         screens.match=w
@@ -203,9 +207,12 @@ return function(R,C)
     R.post(custom..'Construct',function(w)
         if ours(w) then
             local o=w.NextMatchOptions
-            current={key=M.mode_key(o),shows=M.mode_key(o),mode=path(o),screen=w:GetAddress()}
-            R.log('Core','Custom Match shows %s: hide %s, search %s, rules editing %s, idle kick %s',current.key,
-                tostring(o.HideTime),tostring(o.SeekTime),tostring(o.IsLiveGameRuleEditingAllowed),tostring(o.EnableIdleKick))
+            current={key=M.mode_key(o),mode=path(o),screen=w:GetAddress()}
+            local record=kept().modes[current.key]
+            put_password(w,record)
+            R.log('Core','Custom Match shows %s: hide %s, search %s, rules editing %s, idle kick %s, password %s',current.key,
+                tostring(o.HideTime),tostring(o.SeekTime),tostring(o.IsLiveGameRuleEditingAllowed),tostring(o.EnableIdleKick),
+                record and record.password~=nil and (record.password and 'on (kept)' or 'off (kept)') or 'as the screen starts')
         end
     end)
     -- What the screen shows, kept for the mode it shows.
@@ -233,11 +240,12 @@ return function(R,C)
     end)
     local function arrive(w)
         local options=w.NextMatchOptions
-        local key,shows,back=M.mode_key(options),M.mode_key(options),current and current.screen==w:GetAddress()
-        local new=not (back and current.shows==shows)   -- (another mode on screen, its record its own or the shared one)
-        current={key=key,shows=shows,mode=path(options),screen=w:GetAddress()}
+        local key,back=M.mode_key(options),current and current.screen==w:GetAddress()
+        local new=not (back and current.key==key)   -- (another mode on screen, its record its own or the shared one)
+        current={key=key,mode=path(options),screen=w:GetAddress()}
         if not back then return end   -- (a screen being built: restore() brought the mode last hosted)
         bring('match',GP:GetGameInstance(w),options,kept().modes[key])
+        put_password(w,kept().modes[key])
         if new then
             bringing=kept().modes[key];R.next_frame(function() bringing=nil end)
             showing(w);w:LoadCustomMatchOptions()
@@ -253,13 +261,23 @@ return function(R,C)
     R.post(custom..'SetGameModeDefaultValues',function(w) if ours(w) then arrive(w) end end)
     -- Loading options selects their mode in the list again, which the game handles as a choice (its
     -- defaults again): a choice of the mode the list already shows changes nothing.
+    -- Another mode chosen is kept here, before the game handles the choice: handling it, the game first shows
+    -- the chosen mode's controls and hides the others, then writes its defaults - kept only there, a control
+    -- the new mode hides kept its old value (live VM2 23.11: Hide and Seek's Hide Time 1:30 came back 25).
     local CHANGE=custom..'BndEvt__ComboBox_GameMode_K2Node_ComponentBoundEvent_0_OnSelectionChanged__DelegateSignature'
-    R.pre(CHANGE,function(w) if ours(w) and text(w.ComboBox_GameMode.SelectedOption)==shown then return true end end)
+    R.pre(CHANGE,function(w)
+        if not ours(w) then return end
+        if text(w.ComboBox_GameMode.SelectedOption)==shown then return true end
+        keep(w)
+    end)
     -- The Vanilla server box chooses the mod mode (no defaults of the game's): kept and brought the same.
+    -- A mode the box does not change (Hide and Seek: no mod mode) is still the one shown: its record takes the
+    -- box as it is now (live VM2 27.11: the box ticked on Hide and Seek came back off from the record).
     function M.switch(w,change)
         local on=ours(w)
         if on then keep(w) end
         change()
+        if on and current and M.mode_key(w.NextMatchOptions)==current.key then keep(w) end
         if on then arrive(w) end
     end
     keep_screen=function() local w=R.valid(screens.match);if w then keep(w) end end

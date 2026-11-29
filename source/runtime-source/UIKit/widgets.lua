@@ -45,6 +45,12 @@ return function(R, C, U, I)
         I.actions[id], owners[id], children[id], parents[id] = nil, nil, nil, nil
         widget:RemoveFromParent()
     end
+    -- Empties a box: its rows go with their records (a box emptied by the engine alone keeps records of rows
+    -- the engine then frees; live host 11-27, the mods list opened after a level change: UIKit stopped).
+    function I.clear(parent)
+        for _, child in pairs(children[I.id(parent)] or {}) do I.remove(child) end
+        parent:ClearChildren()
+    end
     I.destructors[#I.destructors + 1] = function(state)
         local roots={}
         -- (a widget of this screen whose record went with another screen's or the world's: not this one's
@@ -76,7 +82,7 @@ return function(R, C, U, I)
     end
     function I.cooked(parent, asset, class)
         local state = I.owner(parent)
-        class = class or R.native.load_asset(I.path(asset, ''):sub(1, -2))
+        class = class or R.asset(I.path(asset, ''):sub(1, -2))
         local widget = I.object(library):Create(state.screen, class, state.screen:GetOwningPlayer())
         return I.attach(parent, widget)
     end
@@ -214,11 +220,12 @@ return function(R, C, U, I)
     end
     function U.button(parent, opts)
         local widget = I.cooked(parent, 'WB_TabButton', opts.class)
-        local function set(value) I.caption(widget, value) end
+        -- (the log names a click by the button's caption and its screen)
+        local record = I.action(widget, {click = opts.on_click, where = I.string(I.owner(parent).screen:GetClass():GetFName())})
+        local function set(value) I.caption(widget, value); record.label = value end
         set(opts.label)
         widget.Label:SetAutoWrapText(opts.wrap == true)
         options(widget, opts)
-        I.action(widget, {click = opts.on_click})
         return widget, set
     end
     -- A checkbox row is of its screen's kind: the game's plain rows on Custom Match and the Creative
@@ -250,9 +257,12 @@ return function(R, C, U, I)
         widget.DefaultBoolValue = opts.default == nil and opts.value or opts.default
         options(widget, opts)
         local record = I.action(widget, {value = opts.value, change = opts.on_change})
+        -- (a row with a reset button shows it while the value is not the default: the game's own check, as
+        -- a slider's - live VM2 11-21 a rule reset by Reset all kept its reset button)
         local function set(value)
             record.value = value
             widget:SetIsCheckedWithoutEvent(value)
+            if not plain then widget:CheckDefaultToUpdateUI() end
         end
         set(opts.value)
         record.check = function()
@@ -392,5 +402,5 @@ return function(R, C, U, I)
         if not record then return end
         if record.scroll then record.scroll:ScrollWidgetIntoView(widget, true, 0, 0) end
     end)
-    U.remove=I.remove
+    U.remove, U.clear = I.remove, I.clear
 end

@@ -1,6 +1,5 @@
 -- Core's real scopes (Core/scope.lua) over a test's own R and C.session.
 return function(R,C)
-    C.saved_rules={register=function() end,collect=function() return {} end,load=function() end}
     R.on=R.on or function() end
     R.valid=R.valid or function(v) return v end
     R.find_all=R.find_all or function() return {} end

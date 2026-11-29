@@ -22,10 +22,11 @@ ExecuteInGameThreadAfterFrames(1,function()
     R.package_ids={'Core','UIKit'}
     for _,id in ipairs(order) do R.package_ids[#R.package_ids+1]=id end
     R.packages={}
+    R.loaded={}   -- id -> true once its package has started (the start goes over many frames: a game may join meanwhile)
     local function load_package(id,...)
         R.prepare_directory(id)
         local result=dofile(mods..id..'/package.lua')(...)
-        R.packages[id]=result
+        R.packages[id],R.loaded[id]=result,true
         R.log('WitchItRuntime','Loaded %s',id);return result
     end
     -- The start goes in slices of about 10 ms a frame, one right after another: the game keeps
@@ -66,7 +67,10 @@ ExecuteInGameThreadAfterFrames(1,function()
             if not work() then
                 R.hooks_later(false)
                 if label and R.valid(label.widget) then label.remove() end
-                R.log('WitchItRuntime','Started')
+                -- (the log's times are UTC; the players tell times in their own: the offset, said once)
+                local now=os.time()
+                local offset=os.difftime(now,os.time(os.date('!*t',now)))/3600
+                R.log('WitchItRuntime','Started (local time %s, UTC%+g)',os.date('%H:%M',now),offset)
                 return
             end
         until os.clock()-t>.010

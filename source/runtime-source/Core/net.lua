@@ -6,16 +6,25 @@
 -- of the connection's rate, and its receiver acknowledges what arrived: at most WINDOW
 -- chunks are on their way unacknowledged (the engine drops a connection holding too many
 -- reliable calls unacknowledged, as a guest busy loading a map does); short messages pass
--- it meanwhile. A newer value of a topic replaces an older one
--- still on its way.
+-- it meanwhile.
+-- Two kinds of topic. A state topic - C.net.publish(topic, value) / C.net.watch(topic, fn) - is a value that holds
+-- until the next one: the latest is kept and given to a guest who joins later, and a newer one replaces an older one
+-- still on its way. An event topic - C.net.event(topic, value) / C.net.on_event(topic, fn) - is something that happened
+-- once (a blink, a rewind): it goes to the guests there now, each one whole (a short one passes a long one on its way,
+-- as messages do); it is never kept, never given to a guest who joins later and never replaced by a later one (review
+-- 11-22: one-shot moves sent as state reached joiners again, and each mod guessed an age past which to drop them).
 -- A value from the host is for the host's level: it names it, and a guest not yet there (still in the
 -- travel level, live 11-20) keeps it and hands it to the mods only on arriving there - a value given
 -- early was forgotten with the travel level (the guest played the next map as vanilla). One place, for
 -- every topic: no mod keeps or re-asks anything for this.
+-- A value the host publishes is the value on every machine, the host's own included (its watchers hear it as it
+-- publishes): a watcher does the same everywhere and asks nothing about roles (user 11-21: watchers that asked
+-- the role took the host for a guest at each map's begin).
 return function(R,C)
     local N,T={},{}
     local PC='/Game/Blueprints/Player/B_PlayerController.B_PlayerController_C:'
     local PREFIX='WIR4:'
+    local EVENT_PREFIX='WIR4E:'   -- (an event's chunks: the same layout under their own mark)
     N.LIMIT=4194304   -- largest JSON value of one message
     local CHUNK=700   -- base64 characters per RPC; with the header a chunk stays under 800
     local MAX_CHUNKS=math.ceil(math.ceil(N.LIMIT/3)*4/CHUNK)
@@ -24,31 +33,36 @@ return function(R,C)
     local WINDOW=96   -- chunks on their way unacknowledged (the engine allows 256 reliable calls)
     local ACK=24      -- a receiver acknowledges every ACK chunks and the last
     local ACK_PREFIX='WIR4A:'
-    local latest,watchers,requests,peers={},{},{},{}
+    local latest,watchers,events,requests,peers={},{},{},{},{}
     local waiting={}  -- [topic] = {level, value, pc}: sent for a level this guest has not reached yet
     local incoming={} -- [controller address][topic] = message being assembled
     local outgoing={} -- [controller address] = {pc=, messages={}, cancel=}
     local serial=0
 
+    -- (a value of the host's is for a game at its level that has its game state: a guest's game state comes by
+    -- replication after the level begins - live VM1 11-22, a mid-match joiner was handed the shield's and the sensor's
+    -- state before it, their match clock read nothing and Example mod stopped)
+    local function here(level) local s=C.session();return level==C.level(s.world) and s.gs~=nil end
     local function deliver(pc,down,text)
         if down then pc:ClientSetRevisionNumber(text) else pc:ExecuteConsoleCommandFromClient(text) end
     end
     local drain
     -- (a world's level name, as the log names it)
-    local function send(pc,down,topic,value)
+    local function send(pc,down,topic,value,event)
         serial=serial+1
         if down then value={level=C.level(C.session().world),value=value} end
         local body=R.base64.encode(R.json.encode(value,N.LIMIT))
         local count=math.ceil(#body/CHUNK)
         local chunks={}
+        local prefix=event and EVENT_PREFIX or PREFIX
         for i=1,count do
-            chunks[i]=PREFIX..serial..':'..i..':'..count..':'..topic..':'..body:sub((i-1)*CHUNK+1,i*CHUNK)
+            chunks[i]=prefix..serial..':'..i..':'..count..':'..topic..':'..body:sub((i-1)*CHUNK+1,i*CHUNK)
         end
         local key=pc:GetAddress()
         local queue=outgoing[key]
-        if queue then
+        if queue and not event then
             for i,message in ipairs(queue.messages) do
-                if message.topic==topic then table.remove(queue.messages,i);break end
+                if message.topic==topic and not message.event then table.remove(queue.messages,i);break end
             end
         end
         if count<=BURST then
@@ -56,7 +70,7 @@ return function(R,C)
             return
         end
         if not queue then queue={pc=pc,messages={}};outgoing[key]=queue end
-        queue.messages[#queue.messages+1]={id=serial,topic=topic,down=down,chunks=chunks,next=1,acked=0}
+        queue.messages[#queue.messages+1]={id=serial,topic=topic,down=down,event=event,chunks=chunks,next=1,acked=0}
         if not queue.cancel then drain(key) end
     end
     drain=function(key)
@@ -109,13 +123,24 @@ return function(R,C)
             send(pc,true,topic,value)
         end
     end
+    -- An event: fn(value, pc) on every machine there now, the host's own included (it hears it as it sends it).
+    local function happened(topic,value,pc)
+        for _,fn in ipairs(events[topic] or {}) do fn(value,pc) end
+    end
+    function N.on_event(topic,fn) events[topic]=events[topic] or {};table.insert(events[topic],fn) end
+    function N.event(topic,value)
+        happened(topic,value)
+        for _,pc in pairs(peers) do send(pc,true,topic,value,true) end
+    end
     -- (a guest of a vanilla session asks only once the host has sent it something: a vanilla
     -- host never gets mod data)
     local heard=false
     R.on('world_end',function() heard=false end)
+    -- A request is answered by the machine that runs the match: the host, or this one alone (Creative, its Playtest -
+    -- review 11-22: offline requests went the guest's way and were dropped without a word).
     function N.request(topic,value)
         local s=C.session()
-        if s.role=='host' then
+        if C.owns(s) then
             if requests[topic] then requests[topic](s.pc and s.pc.PlayerState,value) end
         elseif s.pc and (not s.is_vanilla_session or heard) then
             send(s.pc,false,topic,value)
@@ -143,27 +168,30 @@ return function(R,C)
             if pc:HasAuthority() and not pc:IsLocalPlayerController() then acknowledged(pc,text) end
             return
         end
-        if text:sub(1,#PREFIX)~=PREFIX or #text>800 then return end
+        local event=text:sub(1,#EVENT_PREFIX)==EVENT_PREFIX
+        if not event and text:sub(1,#PREFIX)~=PREFIX or #text>800 then return end
         if down then
             if pc:HasAuthority() or not pc:IsLocalPlayerController() then return end
         elseif not pc:HasAuthority() or pc:IsLocalPlayerController() then return end
-        local id,index,count,topic,payload=text:match('^'..PREFIX..'(%d+):(%d+):(%d+):([%w._]+):([%w+/=]*)$')
+        local id,index,count,topic,payload=text:match('^'..(event and EVENT_PREFIX or PREFIX)..'(%d+):(%d+):(%d+):([%w._]+):([%w+/=]*)$')
         id,index,count=tonumber(id),tonumber(index),tonumber(count)
         if not id or count>MAX_CHUNKS or index<1 or index>count then R.log('Core','Mod data dropped: bad chunk header');return end
         -- The host assembles only requests it answers.
         if not down and not requests[topic] then return end
         local key=pc:GetAddress()
         local open=incoming[key] or {};incoming[key]=open
-        local message=open[topic]
-        if index==1 then message={id=id,count=count,parts={}};open[topic]=message
+        -- (a state topic's newer value takes the place of one still being assembled; each event is its own)
+        local slot=event and topic..'#'..id or topic
+        local message=open[slot]
+        if index==1 then message={id=id,count=count,parts={}};open[slot]=message
         elseif not message or message.id~=id or message.count~=count or #message.parts~=index-1 then
             R.log('Core','Mod data %s dropped: chunk %d of %d out of order',topic,index,count)
-            open[topic]=nil;return
+            open[slot]=nil;return
         end
         message.parts[index]=payload
         if down and count>BURST and (index%ACK==0 or index==count) then deliver(pc,false,ACK_PREFIX..id..':'..index) end
         if index<count then return end
-        open[topic]=nil
+        open[slot]=nil
         local ok,value=pcall(function()
             return R.json.decode(R.base64.decode(table.concat(message.parts)),N.LIMIT)
         end)
@@ -172,19 +200,25 @@ return function(R,C)
         heard=true
         local level=type(value)=='table' and value.level or nil
         value=type(value)=='table' and value.value or nil
-        if level and level~=C.level(C.session().world) then
-            R.log('Core','From the host: %s for %s - kept until this game is there (now %s)',topic,level,tostring(C.level(C.session().world)))
+        if event then
+            -- (an event of another level is over by the time this game gets there: never kept)
+            if not here(level) then R.log('Core','From the host: event %s for %s - not here (now %s)',topic,tostring(level),tostring(C.level(C.session().world)));return end
+            happened(topic,value,pc);return
+        end
+        if level and not here(level) then
+            R.log('Core','From the host: %s for %s - kept until this game is there (now %s%s)',topic,level,tostring(C.level(C.session().world)),
+                C.session().gs and '' or ', no game state yet')
             waiting[topic]={level=level,value=value,pc=pc};return
         end
         waiting[topic]=nil
         notify(topic,value,pc)
     end
-    -- The guest has arrived in a level: what the host sent for it is handed over now.
-    function T.arrived(world)
-        local level=C.level(world)
+    -- The session changed (Core, each real change: a level begun, its game state come): what the host sent for the
+    -- level this game is now at, with its game state, is handed over now.
+    function T.flush()
         for topic,w in pairs(waiting) do
-            if w.level==level then
-                R.log('Core','From the host: %s handed over on arriving in %s',topic,level)
+            if here(w.level) then
+                R.log('Core','From the host: %s handed over on arriving in %s',topic,w.level)
                 waiting[topic]=nil;notify(topic,w.value,w.pc)
             end
         end

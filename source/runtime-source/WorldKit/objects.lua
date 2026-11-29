@@ -8,15 +8,14 @@ return function(R, C, K, M)
     function K.addrOf(o) return o:GetAddress() end
     local function num(v, d) v = tonumber(v); if not v or v ~= v or v == math.huge or v == -math.huge then return d or 0 end; return v end
     K.num = num
-    -- Classes by path, loaded when needed (false: not in the game).
+    -- Classes by path: the runtime's R.asset (in memory now, else asked for: nil until it is in). Only a class found is
+    -- kept - a miss is asked again on the next call (live VM2 23.11: a class not yet in memory at the first question
+    -- stayed "not in the game" for the rest of the session).
     local classes = {}
     function K.class(path)
-        if classes[path] == nil then
-            local c = StaticFindObject(path)
-            if not valid(c) then c = R.native.load_asset(path) end
-            classes[path] = valid(c) and c or false
-        end
-        return classes[path] or nil
+        local c = classes[path] or R.asset(path)
+        classes[path] = c
+        return c
     end
     function K.isA(a, path) local c = K.class(path); return c ~= nil and a:IsA(c) end
     local P = "/Game/Blueprints/StaticProps/Placeable/"
@@ -43,9 +42,6 @@ return function(R, C, K, M)
         if s.is_creative and valid(s.pc) then return s.pc end
     end
     function K.playtest() return C.session().is_playtest == true end
-    -- (the local controller's authority = the session's role (C.owns) for the local player; kept as the controller's because
-    -- CreativeToolsPlus's tests, being edited elsewhere, double C without C.owns - move to C.owns() when they do - audit 11-20)
-    function K.isHost(pc) return pc:HasAuthority() end
     -- What pc has selected (the level's world properties never count).
     function K.selection(pc)
         local out = {}
@@ -59,6 +55,9 @@ return function(R, C, K, M)
     -- fn(pc) after the local player's selection changed (once a frame however many changes; the
     -- game's own select and deselect functions tell it, and a change of play mode, which changes
     -- what is shown selected).
+    -- (every function of the game's controller that writes SelectedActors - TODO 323: its Delete, HandleDelete,
+    -- and its DeselectMultiple, a click on nothing, empty the list themselves and were not heard: the windows kept
+    -- "Replace 5" after the selection was deleted)
     local listeners, told = {}, false
     function K.on_selection(fn) listeners[#listeners + 1] = fn end
     R.on("world_end", function() told = false end)   -- (the frame it waited for went with the world)
@@ -68,7 +67,8 @@ return function(R, C, K, M)
         if pc then for _, fn in ipairs(listeners) do fn(pc) end end
     end
     local controller = C.CREATIVE_PC .. ":"
-    for _, fn in ipairs({ "SelectActor", "SelectMultiple", "DeselectSingleActor", "DeselectMultipleActors", "ChangePlayerMode" }) do
+    for _, fn in ipairs({ "SelectActor", "SelectMultiple", "DeselectSingleActor", "DeselectMultipleActors", "DeselectMultiple",
+        "HandleDelete", "ChangePlayerMode" }) do
         R.post(controller .. fn, function(pc)
             if told or #listeners == 0 then return end
             if pc:IsLocalController() then told = true; R.next_frame(tell) end
@@ -231,14 +231,16 @@ return function(R, C, K, M)
     function K.toWorld(a, p) return vadd(K.getLoc(a), mApply(mFromRot(K.getRot(a)), vmul3(p, K.getScale(a)))) end
 
     -- The sizes the game allows an object (the creative editor's rules): min, max (nil: any), and
-    -- whether it only scales evenly. K.limits(): whether the game's limits hold (the editor's setting,
-    -- read when asked - audit 11-20: it was a copy kept in step by hand); by default they do.
-    function K.limits() return true end
+    -- whether it only scales evenly. They hold unless the editor that has the setting lifts them:
+    -- K.lift_limits(on) (Creative Tools' "Game size limits"; review 11-22: it replaced a K.limits of this
+    -- library that always said yes - a second writer of a library function).
+    local lifted = false
+    function K.lift_limits(on) lifted = on == true end
     -- (the game's own rule, asked: B_CreativePlayerController.DetermineClampActorScale clamps a scale
     -- for an object - the smallest from 0, the largest from a huge one; audit B28: its numbers were copied)
     local HUGE = 1e9
     function K.sizeLimits(a)
-        if not K.limits() or not (K.isA(a, K.PROP) or K.isA(a, K.PLACEABLE)) then return nil end
+        if lifted or not (K.isA(a, K.PROP) or K.isA(a, K.PLACEABLE)) then return nil end
         local pc = K.pc()
         local lo, hi = {}, {}
         pc:DetermineClampActorScale(a, 0, lo)

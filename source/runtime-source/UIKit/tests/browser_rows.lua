@@ -1,4 +1,12 @@
 -- A mid-match row must be selectable for details without calling native Join.
+local game=dofile('review-tests/reflection/game.lua')
+local DATA='/Game/UserInterface/Play/B_ServerRowData.B_ServerRowData_C'
+local ROW='/Game/UserInterface/Play/WB_ServerRow.WB_ServerRow_C'
+local LIST='/Game/UserInterface/Play/WB_ServerList.WB_ServerList_C'
+-- What a widget stands for: the server list's panels, buttons and tab buttons.
+local WIDGETS={'/Script/UMG.UserWidget','/Script/UMG.PanelWidget','/Script/UMG.ListView','/Script/UMG.Button',
+    '/Game/UserInterface/UIElements/WB_TabButton.WB_TabButton_C'}
+local function with(class) local list={table.unpack(WIDGETS)};list[#list+1]=class;return list end
 local posts,pres={},{ }
 local R={log=function() end,post=function(p,fn)posts[p]=fn end,pre=function(p,fn)pres[p]=fn end,valid=function(x) return x and not x.dead and x or nil end}
 dofile('candidate/runtime-source/Core/tests/lib/mods.lua')(R)
@@ -13,16 +21,24 @@ local function object()
  function o:SetActiveState(value)self.active=value end
  return o
 end
+-- (a server's data object has no widget methods; the others are widgets)
+local function data_object()
+ local o=object();o.SetIsEnabled,o.SetVisibility,o.SetActiveState=nil,nil,nil
+ return o
+end
+local function widget() return game.stub(WIDGETS,object()) end
 FName=function(v)return v end
-local data=object()
-local host={protocol=3,packages={core='5.0.0'},required={},require_modpack=false,vanilla=false}
+local data=data_object()
+local host={protocol=3,packages={core='5.0.0'},required={},vanilla=false}
 data.ExtraSettings={ForEach=function() end,Contains=function(_,key)return key=='WitchItModpack'end,
  Find=function()return {get=function()return {Data={AsString=R.json.encode(host)}}end}end}
 function data:GetServerName()return 'Server'end
-local screen=object();screen.FoundServers={data};screen.ServerListView=object()
+game.stub(DATA,data)
+local screen=widget();screen.FoundServers={data};screen.ServerListView=widget()
+game.stub(with(LIST),screen)
 local info
-local state={screen=screen,modded=true,panel=object(),tab=object(),body={Slot={SetOffsets=function(self,value)self.offsets=value end}},
- wide={},join=object(),info=function(rows)local t={};for _,r in ipairs(rows) do t[#t+1]=(r.red and '!' or '')..r.text end;info=table.concat(t,'\n') end}
+local state={screen=screen,modded=true,panel=widget(),tab=widget(),body=game.stub(WIDGETS,{Slot=game.stub('/Script/UMG.CanvasPanelSlot',{SetOffsets=function(self,value)self.offsets=value end})}),
+ wide={},join=widget(),info=function(rows)local t={};for _,r in ipairs(rows) do t[#t+1]=(r.red and '!' or '')..r.text end;info=table.concat(t,'\n') end}
 local I={play='/Game/UserInterface/Play/',screens={[screen.id]={browser=state}},resets={},destructors={},
  id=function(v)return v.id end,values=function(v)return v end,string=function(v)return v end}
 local kept={}
@@ -36,14 +52,14 @@ local function filtered(item,native)
  return value
 end
 assert(filtered(data,true),'Modded keeps advertised native rows')
-local vanilla=object();vanilla.ExtraSettings={ForEach=function() end,Contains=function()return false end}
+local vanilla=data_object();vanilla.ExtraSettings={ForEach=function() end,Contains=function()return false end};game.stub(DATA,vanilla)
 assert(not filtered(vanilla,true),'Modded excludes vanilla rows at the native filter boundary')
 assert(not filtered(data,false),'Modded preserves native filter refusals')
 -- (user) Console-only servers come back in Core's searches (to find modded servers, which say
 -- they are): unmodded ones never show, modded ones do.
-local ps5=object();ps5.ExtraSettings={ForEach=function() end,Contains=function(_,k) return k=='PS5Exclusive' end,Find=function() return {get=function() return {Data={AsBool=true}} end} end}
+local ps5=data_object();ps5.ExtraSettings={ForEach=function() end,Contains=function(_,k) return k=='PS5Exclusive' end,Find=function() return {get=function() return {Data={AsBool=true}} end} end};game.stub(DATA,ps5)
 assert(not filtered(ps5,true),'a real PS5-only server is left out')
-local cross=object();cross.ExtraSettings={ForEach=function() end,Contains=function(_,k) return k=='PS5Exclusive' end,Find=function() return {get=function() return {Data={AsBool=false}} end} end}
+local cross=data_object();cross.ExtraSettings={ForEach=function() end,Contains=function(_,k) return k=='PS5Exclusive' end,Find=function() return {get=function() return {Data={AsBool=false}} end} end};game.stub(DATA,cross)
 state.modded=false
 assert(filtered(cross,true),'an ordinary server stays in the game tabs')
 state.modded=true
@@ -52,16 +68,18 @@ posts[listpath..'RemoveAllServers'](screen)
 assert(state.selected==nil and not state.join.enabled,'native refresh clears selection without repopulating stale results')
 -- A native refresh can retire FoundServers immediately after clearing its rows.
 -- The view must never own ClearListItems/AddItem during that native lifetime.
-local gone=object();gone.ServerRowDataObject=data;gone.SelectServer=object()
+local gone=widget();gone.ServerRowDataObject=data;gone.SelectServer=widget()
 function gone:Get_SelectServer_bIsEnabled_0()return false end
+game.stub(with(ROW),gone)
 posts[I.play..'WB_ServerRow.WB_ServerRow_C:SetWidgetValues'](gone)
 gone.dead=true;gone.ServerRowDataObject=nil
 setmetatable(gone,{__index=function() error('Native object expired') end})
 screen.FoundServers={vanilla,data}
 posts[listpath..'AddServersSorted'](screen)
 local path=I.play..'WB_ServerRow.WB_ServerRow_C:'
-local row=object();row.ServerRowDataObject=data;row.SelectServer=object()
+local row=widget();row.ServerRowDataObject=data;row.SelectServer=widget()
 function row:Get_SelectServer_bIsEnabled_0()return false end
+game.stub(with(ROW),row)
 posts[path..'SetWidgetValues'](row)
 assert(row.SelectServer.enabled,'mid-match rows activate the details selector')
 assert(pres[path..'ClickedServer'](row)==true and state.compatible and not info:find(': host ',1,true) and state.join.enabled,

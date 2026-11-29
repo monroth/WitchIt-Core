@@ -32,3 +32,23 @@ over = false;now = 1
 assert(press() == nil, 'the next press, its release missed, is the game\'s again')
 os.clock = clock
 print('PASS clicks in the level: claimed at the press until the release, else the game\'s')
+
+-- The hint line (what a click in the level does) is on the mods' layer, UIKit's U.overlay - hidden while a game menu
+-- is open, under the tool windows (review 23.11: it went straight onto the screen, over the pause menu).
+local function widget()
+    return setmetatable({calls = {}}, {__index = function(_, name)
+        return function(self, ...) self.calls[name] = {...}; if name == 'AddChildToCanvas' then return widget() end end
+    end})
+end
+local layer
+R.packages = {UIKit = {overlay = function(pc, z) layer = {pc = pc, z = z, widget = widget(), root = widget()}; layer.widget.WidgetTree = {}; return layer.widget, layer.root end}}
+StaticFindObject = function() return {} end
+StaticConstructObject = function() return widget() end
+R.valid = function(o) return o end
+FText, FName = function(s) return s end, function(s) return s end
+K.class = function() return nil end
+local hint = K.hint('pc', 'BRUSH')
+assert(layer and layer.pc == 'pc' and layer.z < 870 and hint.widget == layer.widget, 'the hint is on the mods\' layer, under the windows')
+assert(layer.widget.calls.AddToViewport == nil and layer.widget.calls.SetVisibility[1] == 3, 'never on the screen itself; it takes no clicks')
+assert(K.hostWidget == nil, 'no second maker of a blank screen widget (UIKit\'s is the one)')
+print('PASS hint: on the mods\' layer')

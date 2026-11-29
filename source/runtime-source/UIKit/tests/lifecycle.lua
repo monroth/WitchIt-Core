@@ -19,7 +19,8 @@ dofile=function(path)
 end
 package(R,C)
 dofile=original_dofile
-local function screen(id)return {GetAddress=function()return id end}end
+local game=original_dofile('review-tests/reflection/game.lua')
+local function screen(id)return game.stub('/Script/UMG.UserWidget',{GetAddress=function()return id end})end
 local live=screen(1)
 local state=I.state(live)
 state.child={RestoreNativeState=function()end}

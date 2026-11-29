@@ -1,3 +1,19 @@
+local game=dofile('review-tests/reflection/game.lua')
+-- What a widget stands for: the game's screens and cooked controls (their Blueprint classes) and the engine's panels, texts, fields.
+local WIDGETS={'/Script/UMG.UserWidget','/Script/UMG.PanelWidget','/Script/UMG.TextBlock','/Script/UMG.EditableTextBox',
+    '/Script/UMG.Image','/Script/UMG.SizeBox','/Script/UMG.Button','/Script/UMG.Slider','/Script/UMG.ScrollBox',
+    '/Script/UMG.ScaleBox','/Script/UMG.GridPanel',
+    '/Game/UserInterface/UIElements/WB_BaseControl.WB_BaseControl_C',
+    '/Game/UserInterface/UIElements/WB_BaseControlWithLabel.WB_BaseControlWithLabel_C',
+    '/Game/UserInterface/UIElements/WB_CheckBoxWithLabel.WB_CheckBoxWithLabel_C',
+    '/Game/UserInterface/UIElements/WB_SliderWithEditableLabel.WB_SliderWithEditableLabel_C',
+    '/Game/UserInterface/UIElements/WB_ComboBoxOverlay.WB_ComboBoxOverlay_C',
+    '/Game/UserInterface/UIElements/WB_TabButton.WB_TabButton_C',
+    '/Game/UserInterface/UIElements/WB_CheckBoxWithEditableLabel.WB_CheckBoxWithEditableLabel_C',
+    '/Game/UserInterface/UIElements/WB_ComboBoxWithLabel.WB_ComboBoxWithLabel_C'}
+local SLOTS={'/Script/UMG.GridSlot','/Script/UMG.VerticalBoxSlot','/Script/UMG.HorizontalBoxSlot','/Script/UMG.CanvasPanelSlot',
+    '/Script/UMG.ButtonSlot','/Script/UMG.SizeBoxSlot'}
+local function slot(t) return game.stub(SLOTS,t) end
 local hooks, changes, next_id = {}, {}, 0
 local retained=0
 local text_root
@@ -5,7 +21,7 @@ local inputs,frames={}, {}
 local function pressed(code) for _,fn in ipairs(inputs) do fn(code) end end
 local function frame() local fns=frames;frames={};for _,fn in ipairs(fns) do fn() end end
 local R = {log=function() end,pre=function() end,codes={LEFT_MOUSE=1,RIGHT_MOUSE=2,SHIFT=16,CTRL=17,ALT=18,ENTER=13,ESCAPE=27,DELETE=46},post=function(path, fn) hooks[path]=fn end, valid=function(x) if x ~= nil and not x.expired then return x end end,
-    next_frame=function(fn) frames[#frames+1]=fn end, native={on_input=function(fn) inputs[#inputs+1]=fn end,key_down=function() return false end,widget_rect=function() return {left=1000,top=300,right=1100,bottom=320} end,load_asset=function(path) return path end,retain=function(object) text_root=object;retained=retained+1;return function() retained=retained-1 end end}}
+    next_frame=function(fn) frames[#frames+1]=fn end, asset=function(path) return path end, native={on_input=function(fn) inputs[#inputs+1]=fn end,key_down=function() return false end,widget_rect=function() return {left=1000,top=300,right=1100,bottom=320} end,retain=function(object) text_root=object;retained=retained+1;return function() retained=retained-1 end end}}
 local function path(asset, event) return '/Game/UserInterface/UIElements/'..asset..'.'..asset..'_C:'..event end
 local function event(asset, name, widget, ...) local fn=hooks[path(asset,name)]; if fn then fn(widget, ...) end end
 local function node(class)
@@ -17,7 +33,7 @@ local function node(class)
     function widget:GetParent() return self.parent end
     function widget:SetStretch(value) self.stretch=value end
     function widget:SetColumnFill(column,value) self.fills=self.fills or {};self.fills[column]=value end
-    function widget:GetClass() return {GetFName=function() return self.class end} end
+    function widget:GetClass() return game.stub('/Script/CoreUObject.Class',{GetFName=function() return self.class end}) end
     function widget:SetText(text) self.text=text end
     function widget:GetText()return self.text end
     function widget:HasAnyUserFocus()return self.focused==true end
@@ -52,39 +68,39 @@ local function node(class)
     function widget:SetHeightOverride(v) self.height=v end
     function widget:SetMinDesiredHeight(v) self.min_height=v end
     function widget:SetClipping(v) self.clipping=v end
-    function widget:SetContent(c) self.content=c;c.Slot=c.Slot or {SetVerticalAlignment=function() end,SetPadding=function() end,SetHorizontalAlignment=function() end} end
+    function widget:SetContent(c) self.content=c;c.Slot=c.Slot or slot({SetVerticalAlignment=function() end,SetPadding=function() end,SetHorizontalAlignment=function() end}) end
     function widget:GetOwningPlayer() return {} end
     function widget:AddChild(child)
         if self.class=='/Script/UMG.SizeBox' and #self.children>0 then return end
         self.children[#self.children+1]=child
         child.outer=self
         -- The engine binds cooked child properties when attaching, before UIKit reads them.
-        local function slot() return {SetRow=function(s,v)s.Row=v end,SetColumn=function(s,v)s.Column=v end,SetColumnSpan=function(s,v)s.Span=v end,
+        local function slot() return game.stub(SLOTS,{SetRow=function(s,v)s.Row=v end,SetColumn=function(s,v)s.Column=v end,SetColumnSpan=function(s,v)s.Span=v end,
             SetHorizontalAlignment=function(s,v)s.Horizontal=v end,SetVerticalAlignment=function(s,v)s.Vertical=v end,
             SetSize=function(s,v)s.Size=v end,SetPadding=function(s,v)s.Padding=v end,
-            SetAutoSize=function(s,v)s.Auto=v end,SetPosition=function(s,v)s.Position=v end} end
+            SetAutoSize=function(s,v)s.Auto=v end,SetPosition=function(s,v)s.Position=v end}) end
         child.Slot=child.Slot or slot()
         local grid=node('grid');local cell=node('scale');cell.parent=grid;cell.Slot=slot()
-        child.DescriptiveLabelText=node('text'); child.DescriptiveLabelText.parent=cell; child.Label=node('text');child.Label.Font={Size=24};child.Label.Slot={SetHorizontalAlignment=function(s,v) s.h=v end}
-        child.Label.parent=node('scale');child.Label.parent.Slot=slot(); child.MyButton={SetContent=function(_,c) child.content=c;c.Slot={SetHorizontalAlignment=function(s,v) s.h=v end} end}
-        child.CheckBox={IsChecked=function() return child.checked end,GetParent=function() return grid end,Slot=slot()}
-        child.InputField=node('text');child.TextField={WidgetStyle={TextStyle={},look='search field'}};child.WidgetTree={RootWidget={Background='frame',Padding={}}}; child.InputField.WidgetStyle={look='game field'}; child.DefaultValueIndicator=node('slider')
+        child.DescriptiveLabelText=node('text'); child.DescriptiveLabelText.parent=cell; child.Label=node('text');child.Label.Font={Size=24};child.Label.Slot=game.stub(SLOTS,{SetHorizontalAlignment=function(s,v) s.h=v end})
+        child.Label.parent=node('scale');child.Label.parent.Slot=slot(); child.MyButton=game.stub('/Script/UMG.Button',{SetContent=function(_,c) child.content=c;c.Slot=game.stub(SLOTS,{SetHorizontalAlignment=function(s,v) s.h=v end}) end})
+        child.CheckBox=game.stub('/Script/UMG.CheckBox',{IsChecked=function() return child.checked end,GetParent=function() return grid end,Slot=slot()})
+        child.InputField=node('text');child.TextField=game.stub('/Script/UMG.EditableTextBox',{WidgetStyle={TextStyle={},look='search field'}});child.WidgetTree=game.stub('/Script/UMG.WidgetTree',{RootWidget=game.stub('/Script/UMG.Border',{Background='frame',Padding={}})}); child.InputField.WidgetStyle={look='game field'}; child.DefaultValueIndicator=node('slider')
         child.Options={Empty=function(array) for k in pairs(array) do if type(k)=='number' then array[k]=nil end end end}
     end
-    return widget
+    return game.stub(WIDGETS,widget)
 end
 FName=function(value) return value end
 FText=function(value) return value end
-local screen=node('screen'); screen.WidgetTree={RootWidget=node('canvas')}; screen.WidgetTree.RootWidget.outer=screen
+local screen=node('screen'); screen.WidgetTree=game.stub('/Script/UMG.WidgetTree',{RootWidget=node('canvas')}); screen.WidgetTree.RootWidget.outer=screen
 local parent=node('panel'); parent.outer=screen
 local state={screen=screen,actions={}}
 local I={actions={},screens={},resets={},destructors={},path=path,id=function(w) return w:GetAddress() end,
     state=function() return state end,string=function(value) return value end,
     array=function(array,values) array:Empty(); for i,v in ipairs(values) do array[i]=v end end}
 I.object=function(name)
-    if name == '/Script/UMG.Default__WidgetBlueprintLibrary' then return {Create=function(_,_,class)
+    if name == '/Script/UMG.Default__WidgetBlueprintLibrary' then return game.stub('/Script/UMG.WidgetBlueprintLibrary',{Create=function(_,_,class)
         return node(class)
-    end} end
+    end}) end
     return name
 end
 StaticConstructObject=function(class) return node(class) end
@@ -110,7 +126,7 @@ first_text:RemoveFromParent();first_text.expired=true
 U.text(parent,{text='Second'})
 assert(retained==0,'rebuilding text does not reuse a detached template')
 local button=U.button(parent,{label='Press',on_click=function() changes[#changes+1]='clicked' end})
-event('WB_BaseControl','ButtonClicked',{GetAddress=function() return button.id end})
+event('WB_BaseControl','ButtonClicked',game.stub(WIDGETS,{GetAddress=function() return button.id end}))
 assert(changes[1]=='clicked','fresh native wrapper must route by address')
 local plain=U.checkbox(parent,{editable=false,label='Vanilla server',value=false})
 assert(plain.CheckBox:GetParent().fills==nil,'a fixed-label checkbox keeps the game\'s own layout (dialog rows line up with the game\'s)')
@@ -142,9 +158,9 @@ local edits=#changes
 local combo,set_combo=U.combo(parent,{label='Choice',options={{label='One',value='one'},{label='Two',value='two'}},value='one',on_change=function(v) changes[#changes+1]=v end})
 set_combo('two'); assert(#changes==edits)
 combo.SelectedOptionIndex=0
-event('WB_ComboBoxOverlay','SetOption',{BaseWidget=combo,GetAddress=function() return 900 end},'One',0)
+event('WB_ComboBoxOverlay','SetOption',game.stub('/Game/UserInterface/UIElements/WB_ComboBoxOverlay.WB_ComboBoxOverlay_C',{BaseWidget=combo,GetAddress=function() return 900 end}),'One',0)
 assert(changes[edits+1]=='one','read committed BaseWidget after native overlay selection')
-local scroll={ScrollWidgetIntoView=function(self,target)self.target=target end}
+local scroll=game.stub('/Script/UMG.ScrollBox',{ScrollWidgetIntoView=function(self,target)self.target=target end})
 local function navigationTarget(w)w.SetNavigationRuleExplicit=function(self,dir,target)self.nav=self.nav or {};self.nav[dir]=target end end
 navigationTarget(button);navigationTarget(check);navigationTarget(slider)
 navigationTarget(button.CheckBox);navigationTarget(check.CheckBox);navigationTarget(slider.CheckBox)

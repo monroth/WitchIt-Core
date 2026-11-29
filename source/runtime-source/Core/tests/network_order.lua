@@ -1,6 +1,14 @@
 local J=dofile('candidate/runtime-source/WitchItRuntime/Scripts/json.lua')
+local game=dofile('review-tests/reflection/game.lua')
+local CONTROLLER='/Game/Blueprints/Player/B_PlayerController.B_PlayerController_C'
+local PLAYERSTATE='/Game/Blueprints/Player/B_PlayerState.B_PlayerState_C'
+local GAMESTATE='/Game/Blueprints/Core/B_GameState.B_GameState_C'
+local WORLD='/Script/Engine.World'
+local NETCONNECTION='/Script/Engine.NetConnection'
 local make=dofile('candidate/runtime-source/Core/net.lua')
 local function level(world) return world and world:GetFullName():match('([^%.:]+)$') or nil end   -- (as Core's C.level)
+-- (as Core's C: its level and C.owns over a test's session)
+local function core(session) return {level=level,session=session,owns=function(s) return (s or session()).role~='client' end} end
 local function runtime()
  local r={json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua'),hooks={},events={}}
  function r.post(path,fn) r.hooks[path]=fn end
@@ -11,7 +19,7 @@ local function runtime()
  return r
 end
 local hr,cr=runtime(),runtime()
-local hostpc={PlayerState={PlayerId=7},NetConnection={CurrentNetSpeed=100000}}
+local hostpc={PlayerState=game.stub(PLAYERSTATE,{PlayerId=7}),NetConnection=game.stub(NETCONNECTION,{CurrentNetSpeed=100000})}
 local clientpc={}
 function hostpc:GetAddress() return 7 end
 function hostpc:HasAuthority() return true end
@@ -19,13 +27,14 @@ function hostpc:IsLocalPlayerController() return false end
 function clientpc:GetAddress() return 8 end
 function clientpc:HasAuthority() return false end
 function clientpc:IsLocalPlayerController() return true end
-local hc={level=level,session=function() return {role='host'} end}
-local cc={level=level,session=function() return {role='client',pc=clientpc,is_vanilla_session=false} end}
+local hc=core(function() return {role='host'} end)
+local cc=core(function() return {role='client',pc=clientpc,is_vanilla_session=false} end)
 local hn,ht=make(hr,hc)
 local cn=make(cr,cc)
 local prefix='/Game/Blueprints/Player/B_PlayerController.B_PlayerController_C:'
 function hostpc:ClientSetRevisionNumber(text) cr.hooks[prefix..'ClientSetRevisionNumber'](clientpc,text) end
 function clientpc:ExecuteConsoleCommandFromClient(text) hr.hooks[prefix..'ExecuteConsoleCommandFromClient'](hostpc,text) end
+game.stub(CONTROLLER,hostpc);game.stub(CONTROLLER,clientpc)
 hn.publish('map',{name='first'})
 hn.publish('map',{name='latest',payload=string.rep('x',5000)})
 ht.add(hostpc);ht.replay(hostpc)
@@ -86,7 +95,7 @@ assert(big.n==5,'With acknowledgements the long value arrives')
 -- (user 11-16) A guest of a vanilla session asks the host only after the host has sent it something
 -- (a vanilla host never gets mod data); then the rules can be offered there too.
 local vanilla=true
-local vc={level=level,session=function() return {role='client',pc=clientpc,is_vanilla_session=vanilla} end}
+local vc=core(function() return {role='client',pc=clientpc,is_vanilla_session=vanilla} end)
 local vr=runtime();local vn=make(vr,vc)
 local asked=0
 local send=clientpc.ExecuteConsoleCommandFromClient
@@ -98,7 +107,7 @@ vr.events.world_end();asked=0;vn.request('offer',{x=1});assert(asked==0,'a new w
 clientpc.ExecuteConsoleCommandFromClient=send
 -- (live 11-20) A value the host sends for its level waits on a guest still in the travel level, and is handed
 -- over on arriving there: the travel level's end no longer takes it away.
-local function world(name) return {GetFullName=function() return 'World /Game/Maps/'..name..'.'..name end} end
+local function world(name) return game.stub(WORLD,{GetFullName=function() return 'World /Game/Maps/'..name..'.'..name end}) end
 local hostWorld,guestWorld=world('Graveyard'),world('TravelMap')
 local lr,gr=runtime(),runtime()
 lr.valid=function(v) return v end;gr.valid=function(v) return v end
@@ -109,17 +118,82 @@ function hostpc2:IsLocalPlayerController() return false end
 function guestpc2:GetAddress() return 18 end
 function guestpc2:HasAuthority() return false end
 function guestpc2:IsLocalPlayerController() return true end
-local ln,lt=make(lr,{level=level,session=function() return {role='host',world=hostWorld} end})
-local gn,gt=make(gr,{level=level,session=function() return {role='client',pc=guestpc2,world=guestWorld,is_vanilla_session=false} end})
+local ln,lt=make(lr,core(function() return {role='host',world=hostWorld} end))
+local guestGs=game.stub(GAMESTATE,{})
+local gn,gt=make(gr,core(function() return {role='client',pc=guestpc2,world=guestWorld,gs=guestGs,is_vanilla_session=false} end))
 function hostpc2:ClientSetRevisionNumber(text) gr.hooks[prefix..'ClientSetRevisionNumber'](guestpc2,text) end
+game.stub(CONTROLLER,hostpc2);game.stub(CONTROLLER,guestpc2)
 local mode
 gn.watch('core.mode',function(value) mode=value end)
 lt.add(hostpc2);ln.publish('core.mode','monroth.fap')
 assert(mode==nil,'not handed over in the travel level')
 gr.events.world_end();guestWorld=nil
 assert(mode==nil)
-guestWorld=world('Graveyard');gt.arrived(guestWorld)
-assert(mode=='monroth.fap','handed over on arriving in the host\'s level')
-mode=nil;gt.arrived(guestWorld);assert(mode==nil,'handed over once')
+-- (live VM1 11-22) at the host's level but before its game state replicated: still kept (the watchers read the
+-- match's clock and players from it)
+guestWorld=world('Graveyard');guestGs=nil;gt.flush()
+assert(mode==nil,'not handed over before the game state is there')
+guestGs=game.stub(GAMESTATE,{});gt.flush()
+assert(mode=='monroth.fap','handed over at the host\'s level with its game state')
+mode=nil;gt.flush();assert(mode==nil,'handed over once')
 ln.publish('core.mode','creative');assert(mode=='creative','in the host\'s level at once')
-print('PASS network: latest values, requests, pacing, acknowledged window')
+
+-- (review 11-22, A11) A request made offline - Creative alone, its Playtest - is answered here: this machine runs the
+-- match (C.owns). It went the guest's way and was dropped without a word.
+local offr=runtime()
+local offn=make(offr,core(function() return {role='offline',pc=game.stub(CONTROLLER,{PlayerState=game.stub(PLAYERSTATE,{PlayerId=1})}),is_vanilla_session=true} end))
+local answered
+offn.on_request('nitro.charge',function(ps,value) answered={ps=ps,value=value} end)
+offn.request('nitro.charge',{n=1})
+assert(answered and answered.value.n==1 and answered.ps.PlayerId==1,'an offline request is answered by this machine')
+
+-- (review 11-22, B4) Events: something that happened once. It reaches the guests there now and the host itself, each
+-- one whole and in order; it is never kept, never given to a guest who joins later and never replaced by a later one.
+local er,gr2=runtime(),runtime()
+local eworld=world('Graveyard')
+local ehost,eguest={},{}
+function ehost:GetAddress() return 27 end
+function ehost:HasAuthority() return true end
+function ehost:IsLocalPlayerController() return false end
+ehost.NetConnection=game.stub(NETCONNECTION,{CurrentNetSpeed=100000})
+function eguest:GetAddress() return 28 end
+function eguest:HasAuthority() return false end
+function eguest:IsLocalPlayerController() return true end
+local guestWorld3=eworld
+local en,et=make(er,core(function() return {role='host',world=eworld} end))
+local egn,egt=make(gr2,core(function() return {role='client',pc=eguest,world=guestWorld3,gs=game.stub(GAMESTATE,{}),is_vanilla_session=false} end))
+function ehost:ClientSetRevisionNumber(text) gr2.hooks[prefix..'ClientSetRevisionNumber'](eguest,text) end
+function eguest:ExecuteConsoleCommandFromClient(text) er.hooks[prefix..'ExecuteConsoleCommandFromClient'](ehost,text) end
+game.stub(CONTROLLER,ehost);game.stub(CONTROLLER,eguest)
+local onHost,onGuest={},{}
+en.on_event('example.blink',function(value) onHost[#onHost+1]=value end)
+egn.on_event('example.blink',function(value) onGuest[#onGuest+1]=value end)
+en.event('example.blink',{n=1})
+assert(#onHost==1 and onHost[1].n==1,'the host hears its own event as it sends it')
+assert(#onGuest==0,'no guest is there yet')
+et.add(ehost);et.replay(ehost)
+assert(#onGuest==0,'an event is never given to a guest who joins later')
+en.event('example.blink',{n=2});en.event('example.blink',{n=3})
+assert(#onGuest==2 and onGuest[1].n==2 and onGuest[2].n==3,'each event arrives, in order')
+-- (one that is long is paced like any long message, and neither a later event of its topic nor a short one cuts it)
+er.timers={}
+en.event('example.blink',{n=4,payload=string.rep('p',20000)})
+en.event('example.blink',{n=5})
+local function drain2() while #er.timers>0 do local t=table.remove(er.timers,1);if not t.cancelled then t.fn() end end end
+drain2()
+assert(#onGuest==4 and onGuest[3].n==5 and onGuest[4].n==4 and #onGuest[4].payload==20000,'a long event arrives whole, a short one passes it')
+er.timers={}
+en.event('example.blink',{n=6,payload=string.rep('q',20000)});en.event('example.blink',{n=7,payload=string.rep('r',20000)})
+drain2()
+assert(#onGuest==6 and onGuest[5].n==6 and onGuest[6].n==7,'a later event of a topic never replaces one on its way')
+-- (a state topic of the same name is another thing: events never touch the kept values)
+local stateSeen
+egn.watch('example.blink',function(value) stateSeen=value end)
+assert(stateSeen==nil,'an event is not kept as a value')
+-- (an event for a level this guest is not in is over: it is not kept for arriving there)
+guestWorld3=world('TravelMap')
+en.event('example.blink',{n=8})
+assert(#onGuest==6,'an event of another level is not shown')
+guestWorld3=eworld;egt.flush()
+assert(#onGuest==6,'nor handed over on arriving there')
+print('PASS network: latest values, requests (offline answered here), pacing, acknowledged window, events')

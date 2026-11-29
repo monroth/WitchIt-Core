@@ -5,7 +5,22 @@
 -- (in a menu too: the lobby's, where the game's own input sees no key). Keys come only while the
 -- game's window is in front. A change of a chord is the event 'hotkeys'.
 return function(R,controller,emit)
-    local settings=R.settings('WitchItRuntime',{hotkeys={},spare={}})
+    -- Saved: only what the player changed - a key that is not its shortcut's default (a default is never
+    -- written, so a new default reaches every player who kept the old one). The spare starts empty, or with the
+    -- game's second key for a game's own action (about.spare): any other spare saved is the player's.
+    local settings=R.settings('WitchItRuntime',{keys={},spare={}})
+    -- (one-time, 23.11 TODO 322: settings written before it keep the keys under 'hotkeys' - some, from before
+    -- TODO 295, with every default of their time, four of them since moved off the game's Selection keys - and
+    -- the defaults they were chosen against. A key with that record, or not one of the four old defaults, is the
+    -- player's; the old fields go. Remove this block once every machine has started once with it.)
+    if settings.hotkeys then
+        local OLD={['ui.help_line']='5',['anium.tools_panel']='9',['anium.explorer']='7',['mapmarkers.labels']='0'}
+        for id,chord in pairs(settings.hotkeys) do
+            if (settings.against or {})[id] or chord~=OLD[id] then settings.keys[id]=chord end
+        end
+        settings.hotkeys,settings.against=nil,nil
+        R.save_settings('WitchItRuntime')
+    end
     local bindings={}
     local capture
     function R.capture_hotkey(fn)
@@ -78,30 +93,62 @@ return function(R,controller,emit)
         if not name then return nil end
         return (mask&2~=0 and 'Ctrl+' or '')..(mask&1~=0 and 'Shift+' or '')..(mask&4~=0 and 'Alt+' or '')..name
     end
+    -- Places: where a shortcut works. A shortcut names the place ids it works in (about.places); where the
+    -- player is now comes from Core's session, told once (R.key_where, UIKit: now() -> the ids of the places the
+    -- player is at). The dispatcher runs a shortcut only there, the key help lists the ones that work here, the
+    -- conflict check pairs shortcuts whose places can be at once, the Key Bindings list names them - all from
+    -- these ids (review R3: three rules on free text, and the dispatcher used none). A match has refinements: the
+    -- match this machine hosts with mods (host), and the mode of a mod it plays (mode(id) -> that mode's name, nil
+    -- for no mode); two modes are never at once.
+    local PLACES={menu={name='Main menu'},creative={name='Creative'},playtest={name='Playtest'},
+        match={name='Matches'},host={name='A match you host',within='match'}}
+    local now,modes=function() return {} end,function() end
+    function R.key_where(here,mode) now,modes=here,mode end
+    local function place(id)
+        local name=not PLACES[id] and modes(id)
+        return PLACES[id] or name and {name=name,within='match',mode=true}
+    end
+    local function meet(a,b)
+        if a==b then return true end
+        local pa,pb=place(a),place(b)
+        return (pa.within or a)==(pb.within or b) and not (pa.mode and pb.mode)
+    end
+    local function here() local at={};for _,id in ipairs(now()) do at[id]=true end;return at end
+    local function works(b,at) for _,id in ipairs(b.places) do if at[id] then return true end end;return false end
     -- A mod's shortcut: id, default chord, action, and what the Key Bindings list says about it
-    -- (about={label=,context=,tip=,game=}; label: 2-4 words, tip: what it does in full; context: where
-    -- it works, default Creative; game: the game's own
-    -- key, made rebindable: on its default it shares the key with the game and with any shortcut),
-    -- under the name of the mod that made it. The spare slot starts empty.
+    -- (about={label=,places=,tip=,game=}; label: 2-4 words, tip: what it does in full; places: the ids of the
+    -- places it works in, above; game: the game's own
+    -- key, made rebindable: on its default it shares the key with the game and with any shortcut; spare: the
+    -- game's second key for that action, the spare's default), under the name of the mod that made it.
     function R.key(id,chord,fn,about)
-        local current=settings.hotkeys[id] or chord
-        settings.hotkeys[id]=current
-        bindings[id]={id=id,mod=R.mod_name(R.owner()),label=about.label,tip=about.tip,context=about.context or 'Creative',
-            default=chord,game=about.game==true,fn=fn,slots={slot(current,about.game),slot(settings.spare[id] or 'Disabled',about.game)}}
+        assert(about.places and #about.places>0,'A shortcut names its places')
+        local names={}
+        for i,p in ipairs(about.places) do names[i]=assert(place(p),'Unknown place '..tostring(p)).name end
+        -- (a saved key equal to its default is no change: the file keeps the player's changes alone)
+        local spare=about.spare or 'Disabled'
+        if settings.keys[id]==chord then settings.keys[id]=nil end
+        if settings.spare[id]==spare then settings.spare[id]=nil end
+        bindings[id]={id=id,mod=R.mod_name(R.owner()),label=about.label,tip=about.tip,places=about.places,context=table.concat(names,', '),
+            default=chord,default_spare=spare,game=about.game==true,fn=fn,slots={slot(settings.keys[id] or chord,about.game),slot(settings.spare[id] or spare,about.game)}}
     end
     -- How texts show a shortcut's key: "[G]", "[-]" without one.
     function R.key_label(id)
         local b=bindings[id];local chord=b and b.slots[1].chord or 'Disabled'
         return '['..(chord=='Disabled' and '-' or chord)..']'
     end
+    -- A shortcut as the Key Bindings list and the key help read it (context: its places' names).
+    local function row(b)
+        return {id=b.id,mod=b.mod,label=b.label,tip=b.tip,places=b.places,context=b.context,default=b.default,game=b.game,
+            current=b.slots[1].chord,spare=b.slots[2].chord}
+    end
     function R.hotkeys()
         local rows={}
-        for _,b in pairs(bindings) do
-            rows[#rows+1]={id=b.id,mod=b.mod,label=b.label,tip=b.tip,context=b.context,default=b.default,game=b.game,
-                current=b.slots[1].chord,spare=b.slots[2].chord}
-        end
+        for _,b in pairs(bindings) do rows[#rows+1]=row(b) end
         table.sort(rows,function(a,b) return a.id<b.id end);return rows
     end
+    function R.hotkey(id) return row(assert(bindings[id],'Unknown hotkey')) end
+    -- Does the shortcut work where the player is now?
+    function R.key_here(id) return works(assert(bindings[id],'Unknown hotkey'),here()) end
     -- index: 1 the key (default), 2 the spare. A chord may be one other shortcuts use too: the
     -- player decides (R.hotkey_conflicts shows them).
     function R.set_hotkey(id,chord,index)
@@ -109,20 +156,25 @@ return function(R,controller,emit)
         local b=assert(bindings[id],'Unknown hotkey')
         local code,mask,why=parse(chord);why=why or owned(code,b.game);if why then return false,why end
         b.slots[index]={chord=chord,code=code,mask=mask}
-        if index==1 then settings.hotkeys[id]=chord else settings.spare[id]=chord~='Disabled' and chord or nil end
+        if index==2 then settings.spare[id]=chord~=b.default_spare and chord or nil
+        else settings.keys[id]=chord~=b.default and chord or nil end
         R.save_settings('WitchItRuntime');emit('hotkeys');return true
     end
-    -- The slots whose chord another slot uses where both work (the same context): id -> {index=true}.
+    -- The slots whose chord another slot uses where both work (places that can be at once): id -> {index=true}.
     -- (a game's own key on its default is shared by design)
     function R.hotkey_conflicts()
         local out={}
-        local function shared(b,s) return b.game and s.chord==b.default end
+        local function shared(b,s) return b.game and (s.chord==b.default or s.chord==b.default_spare) end
+        local function together(a,b)
+            for _,p in ipairs(a.places) do for _,q in ipairs(b.places) do if meet(p,q) then return true end end end
+            return false
+        end
         for id,b in pairs(bindings) do
             for i,s in ipairs(b.slots) do
-                for other,row in pairs(bindings) do
-                    for j,t in ipairs(row.slots) do
-                        if (other~=id or j~=i) and s.code and row.context==b.context and t.code==s.code and t.mask==s.mask
-                            and not shared(b,s) and not shared(row,t) then
+                for other,o in pairs(bindings) do
+                    for j,t in ipairs(o.slots) do
+                        if (other~=id or j~=i) and s.code and t.code==s.code and t.mask==s.mask and together(o,b)
+                            and not shared(b,s) and not shared(o,t) then
                             out[id]=out[id] or {};out[id][i]=true
                         end
                     end
@@ -157,10 +209,13 @@ return function(R,controller,emit)
         if not player then return end
         -- A modifier key is its generic key, whatever its own bit in the mask.
         if modifier[code] then code,mask=modifier[code],0 end
+        -- (only the shortcuts that work where the player is: a key may do another thing elsewhere)
+        local at
         for _,binding in pairs(bindings) do
             for _,s in ipairs(binding.slots) do
                 if code==s.code and mask==s.mask then
-                    if not types(code,mask) or not typing() then R.call(binding.fn,s.chord) end
+                    at=at or here()
+                    if works(binding,at) and (not types(code,mask) or not typing()) then R.call(binding.fn,s.chord) end
                     break
                 end
             end

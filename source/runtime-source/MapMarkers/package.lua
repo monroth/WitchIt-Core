@@ -5,18 +5,20 @@
 -- screen (panel.lua). The marker blocks themselves are ordinary placeable blocks of the game.
 local dir=debug.getinfo(1,'S').source:match('^@(.+[\\/])')
 return function(R,C,U)
+    local K=assert(R.packages.MapKit,'Map markers needs MapKit')
     local M={colour=dofile(dir..'colour.lua')}
     local records,kinds,codes={},{},{}   -- record id -> spec; kind name -> def; prefab code -> def
     local known={}   -- block address -> {info, def} or false (M.marker)
     local CR='/Game/Blueprints/Gamemodes/CreativeMode/'
     local function path(folder,name,method) return folder..name..'.'..name..'_C'..(method and ':'..method or '') end
     local values=R.values
-    local function asset(p) return R.native.load_asset(p) end
+    local function asset(p) return R.asset(p) end
     M.values,M.asset,M.path,M.CR=values,asset,path,CR
     -- A kind's icon on an image of the game's (its tint, else white).
     function M.icon(image,def) image:SetBrushFromTexture(asset(def.icon),false);image:SetColorAndOpacity(def.tint or {R=1,G=1,B=1,A=1}) end
 
-    -- Where markers are edited: Creative outside Playtest (the host places and changes them).
+    -- Where markers are edited: Creative outside Playtest (the host places them; every player changes them -
+    -- TODO 316, Anium 11-20: in his mod guests changed them too - a guest's change goes to the host, M.set).
     local function editing(s) return s.mode=='creative' and R.valid(s.gs) and not s.is_playtest end
     function M.editing() return editing(C.session()) end
     function M.host() return C.owns() end
@@ -55,7 +57,7 @@ return function(R,C,U)
         local carrier=false
         for _,def in pairs(kinds) do if M.carries(def,actor) then carrier=true;break end end
         if not carrier then return end
-        local found=C.map.records(actor)
+        local found=K.records(actor)
         for id,spec in pairs(records) do
             local r=found[id]
             local info=r and spec.decode(r.data)
@@ -83,6 +85,15 @@ return function(R,C,U)
     end
     local function forget(actor) known[actor:GetAddress()]=nil end
     R.post('/Game/Blueprints/StaticProps/Placeable/BP_PlaceableActor.BP_PlaceableActor_C:InitMaterialsBySavedIndices',forget)
+    -- The block's marker read again from its data (look.lua's arrivals: not an answer kept from before the data came,
+    -- whichever hook on the game's call runs first - review 11-22).
+    function M.reread(actor) forget(actor);return M.marker(actor) end
+    -- M.on_arrival(fn): fn(actor, info, def) for each marker block whose record arrives or changes on this machine
+    -- (placed, loaded, received by a guest) in a session that is not vanilla, and for those there as such a
+    -- session's mode becomes known (look.lua). Who needs a marker's record as it comes listens here.
+    local arrivals={}
+    function M.on_arrival(fn) arrivals[#arrivals+1]=fn end
+    function M.arrived(actor,info,def) for _,fn in ipairs(arrivals) do R.call(fn,actor,info,def) end end
     R.on('actor_end',forget)
     R.on('world_end',function() known={} end)
     R.on('layout_loaded',function() known={} end)
@@ -111,36 +122,37 @@ return function(R,C,U)
     -- Save info as the block's marker (its kind's record).
     function M.stamp(actor,info)
         local def=kinds[info.kind];local spec=records[def.record]
-        C.map.write(actor,spec.id,spec.version,spec.encode(info))
+        K.write(actor,spec.id,spec.version,spec.encode(info))
         forget(actor)
     end
-    function M.unstamp(actor,def) C.map.write(actor,def.record);forget(actor) end
+    function M.unstamp(actor,def) K.write(actor,def.record);forget(actor) end
+    -- A marker changed in the editor: saved on its block, drawn, and what depends on it drawn again. The host does it;
+    -- a guest asks the host (the block by the id both know), and its block changes as the host's change reaches it.
+    function M.set(actor,info)
+        if not M.host() then C.net.request('mapmarkers.set',{block=K.block_id(actor),info=info});return end
+        local before=M.marker(actor)
+        M.stamp(actor,info);M.look(actor,info)
+        M.changed(actor,before);M.changed(actor,info)
+    end
+    C.net.on_request('mapmarkers.set',function(_,v)
+        local actor=v.block and K.block(v.block)
+        if actor and M.editing() then M.set(actor,v.info) end
+    end)
     -- How many markers of each record a map file holds: counted as the game reads the file, kept
-    -- with it (C.catalog), so a map list knows without opening the map.
+    -- with it (MapKit's catalogue), so a map list knows without opening the map.
     local COUNTS='mapmarkers.counts'
-    local function count(_,success,path,props,workshop,statics,lights,switches,prefabs)
-        if not success then return end
+    K.on_blocks(function(file,blocks)
         local n={}
-        local function scan(rows)
-            rows:ForEach(function(_,value)
-                local bytes={}
-                value:get().MaterialIndices:ForEach(function(_,byte) bytes[#bytes+1]=string.char(byte:get()) end)
-                local _,found=C.map.split(table.concat(bytes))
-                for id in pairs(found or {}) do if records[id] then n[id]=(n[id] or 0)+1 end end
-            end)
+        for _,block in ipairs(blocks) do
+            for id in pairs(block.records) do if records[id] then n[id]=(n[id] or 0)+1 end end
         end
-        scan(statics:get())
-        prefabs:get():ForEach(function(_,value) scan(value:get().Structures) end)
-        C.catalog.keep(R.text(path),COUNTS,n)
-    end
-    for _,name in ipairs({'LoadPropLayoutFromFile','LoadPropLayoutFromFileCompressed'}) do
-        R.post('/Script/PropWitchHuntModule.ProjectVersionBlueprint:'..name,count)
-    end
-    function M.counts(file) return C.catalog.kept(file,COUNTS) or {} end
+        K.keep(file,COUNTS,n)
+    end)
+    function M.counts(file) return K.kept(file,COUNTS) or {} end
 
     dofile(dir..'look.lua')(R,C,M)
-    R.key('mapmarkers.labels','0',function() if M.editing() then M.toggle_labels() end end,
-        {label='Marker labels',tip='Show or hide the markers\' labels',context='Creative'})
+    R.key('mapmarkers.labels','L',M.next_view,
+        {label='Marker view',tip='Markers: plain, with labels, or hidden - only what is seen in play',places={'creative'}})
     dofile(dir..'palette.lua')(R,C,M)
     M.panel=dofile(dir..'panel.lua')(R,C,U,M)
     return M

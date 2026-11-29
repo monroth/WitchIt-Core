@@ -1,4 +1,4 @@
-local M=dofile('candidate/runtime-source/Core/mapdata.lua')
+local M=dofile('candidate/runtime-source/MapKit/mapdata.lua')
 local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',c:byte()) end)) end
 local function unhex(h) return (h:gsub('%x%x',function(x) return string.char(tonumber(x,16)) end)) end
 

@@ -1,14 +1,17 @@
 -- Marker looks: only primitive parts get collision (a decal has none), and one look that fails
 -- leaves the other markers of the batch drawn.
 FName=function(s) return s end
+local game=dofile('review-tests/reflection/game.lua')
+local PATHS={WidgetComponent='/Script/UMG.WidgetComponent'}
 local frames,errors={},{}
 local R={log=function() end,next_frame=function(fn) frames[#frames+1]=fn;return function() end end,valid=function(v) return v end,
     post=function() end,call=function(fn,...) local ok,e=pcall(fn,...);if not ok then errors[#errors+1]=e end end,on=function() end,
-    native={on_asset=function() return function() end end},packages={WorldKit={on_selection=function() end,on_changed=function(fn) changedFn=fn end}}}
+    on_asset = function() return function() end end, native={},packages={WorldKit={on_selection=function() end,on_changed=function(fn) changedFn=fn end}}}
 local hooks={post=function() end,on=function() end}
 local C={state=function() end,session=function() return {} end,scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end}
 local serial=0
 local function part(class)
+    local path=class:find('/',1,true) and class or PATHS[class] or '/Script/Engine.'..class
     class=class:match('([^.]+)$')
     serial=serial+1
     local c={class=class,id=serial}
@@ -22,7 +25,7 @@ local function part(class)
         function c:SetCastShadow() end
         function c:SetVisibility() end
     end
-    return c
+    return game.stub(path,c)
 end
 local function actor()
     serial=serial+1
@@ -33,7 +36,9 @@ local function actor()
     function a:GetTransform() return {Rotation={X=0,Y=0,Z=0,W=1}} end
     function a:K2_GetComponentsByClass() return {} end
     function a:AddComponentByClass(class) local c=part(class);self.parts[#self.parts+1]=c;return c end
-    return a
+    function a:SetActorHiddenInGame(v) self.bHidden=v;self.calls=(self.calls or 0)+1 end
+    function a:SetActorEnableCollision(v) self.collides=v;self.calls=(self.calls or 0)+1 end
+    return game.stub('/Game/Blueprints/StaticProps/Placeable/BP_PlaceableStaticProp.BP_PlaceableStaticProp_C',a)
 end
 local kinds={
     -- (active here: drawn outside the editor, as a teleporter in a match)
@@ -59,4 +64,10 @@ local mesh,decal=pot.parts[1],pot.parts[2]
 assert(mesh.parent==pot.RootComponent and decal.parent==pot.RootComponent,'the parts hang on the block: they go with it however it moves')
 assert(mesh.collision==0 and decal.collision==nil,'the mesh gets no collision set; the decal is left alone (it has none)')
 assert(#errors==1 and tostring(errors[1]):find('this look fails'),'the failing look is reported, alone')
+-- Whether a marker block is there is Map Markers' alone (review 11-22): not shown here, it is hidden and nothing
+-- meets it; shown again (back in the editor) what it hid comes back; a block it never hid is left as it is.
+assert(hidden.bHidden==true and hidden.collides==false,'not shown: hidden, nothing meets it')
+editing=true;frames={};M.look(hidden,{kind='editorOnly'});for _,fn in ipairs(frames) do fn() end
+assert(hidden.bHidden==false and hidden.collides==true and #hidden.parts==1,'in the editor: seen again, with its look')
+assert(pot.calls==nil,'a shown block it never hid is left as the game has it (the aiming preview among them)')
 print('PASS marker looks: decal parts, one failing look leaves the others')

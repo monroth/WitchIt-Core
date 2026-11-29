@@ -1,13 +1,13 @@
 -- The load order of packages: a package loads after the packages it needs (manifest `needs`) and
 -- after those it wants to see when they are there (`after`); among those ready, by name.
 -- found: id -> manifest. Core and UIKit load before all of them (ready = given).
--- Returns the ids in order, and why each other enabled package cannot load.
+-- Returns the ids in order, and why each other package cannot load.
 return function(found, ready)
     local loaded, order, skipped = {}, {}, {}
     for _, id in ipairs(ready or {}) do loaded[id] = true end
     local waiting = {}
     for id, m in pairs(found) do
-        if not loaded[id] and m.enabled ~= false then waiting[id] = m end
+        if not loaded[id] then waiting[id] = m end
     end
     local function fits(id, m)
         for _, need in ipairs(m.needs or {}) do if not loaded[need] then return false end end

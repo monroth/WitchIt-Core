@@ -27,6 +27,7 @@
 #include "NativeModPaks.hpp"
 #include "ScopedGameplay.hpp"
 #include "NativeBoundarySinks.hpp"
+#include "MapRecordRows.hpp"
 #include <cstring>
 #include <map>
 #include <optional>
@@ -196,7 +197,7 @@ public:
         instance=nullptr;
     }
     void install_writer() {
-        // The map record goes onto the first block row before the game writes the file.
+        // The map record goes onto its carrier row before the game writes the file.
         for(auto path:{writer_path,compressed_writer_path}) {
             auto fn=UObjectGlobals::StaticFindObject<UFunction*>(nullptr,nullptr,path);
             if(!fn){Output::send(STR("WIR SaveLoad: missing writer {}\n"),path);continue;}
@@ -216,7 +217,7 @@ public:
         // Blueprint names may not yet be in the pool at Unreal initialization.
         save_name_=FName(STR("SaveLayout"),FNAME_Add);
         load_name_=FName(STR("LoadPropLayout"),FNAME_Add);
-        // After the game reads a layout: its result, and its map record taken off the block rows.
+        // After the game reads a layout: its result, and its map record taken off the rows with the carrier.
         for(auto path:{reader_path,compressed_reader_path}) {
             auto fn=UObjectGlobals::StaticFindObject<UFunction*>(nullptr,nullptr,path);
             if(!fn){Output::send(STR("WIR SaveLoad: missing reader {}\n"),path);continue;}

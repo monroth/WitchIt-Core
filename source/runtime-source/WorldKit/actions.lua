@@ -62,6 +62,16 @@ return function(R, C, K, M)
     local function game(fn, ...) own = own + 1; return R.finally(fn, function() own = own - 1 end, ...) end
     -- What the next undo takes back (its label), nil when nothing.
     function K.undo.top() local e = U.stack[#U.stack]; return e and e.label end
+    -- What the game's place function does not carry - its own copy and our undo of a delete place through it: a
+    -- light's editor settings beside its colour (TODO 195, probe VM2 11-22: a copy lost its shadows, being directional
+    -- and its cone angle; props keep all theirs). Given back with the editor's own server calls, so the light's
+    -- parts follow as when the player sets them.
+    local function lightOf(a) return { shadows = a.CastsShadows, directional = a.IsDirectional, angle = a.DirectionalLightAngle } end
+    local function giveLight(pc, a, l)
+        game(pc.ChangeCastShadowsServer, pc, l.shadows, a)
+        game(pc.ChangeDirectionalLightServer, pc, l.directional, a)
+        game(pc.ChangeDirectionalLightAngleServer, pc, l.angle, a)
+    end
     local function moved(a)
         record(function(e)
             local p = K.fullName(a)
@@ -82,7 +92,7 @@ return function(R, C, K, M)
             for _, k in ipairs({ "Activated", "StartAwake", "IsFreezed", "BreaksAfterUse" }) do
                 local v = a[k]; if type(v) == "boolean" then d.o[k] = v end
             end
-            if K.isA(a, K.LIGHT) then local c = a.Color; d.o.color = { c.X, c.Y, c.Z } end
+            if K.isA(a, K.LIGHT) then local c = a.Color; d.o.color = { c.X, c.Y, c.Z }; d.o.light = lightOf(a) end
             e.deleted[#e.deleted + 1] = d
         end)
     end
@@ -131,17 +141,45 @@ return function(R, C, K, M)
     function K.selectionQuiet() return os.clock() < quietUntil end
 
     -- ---------------------------------------------------------------- copies, new objects, deleting (host)
+    -- The game's copy (DuplicateMultipleServer -> SpawnDuplicatedActors, every way: the palette's Ctrl+drag, Creative
+    -- Tools' copies, a pasted group) tells its pairs, original -> copy, once per copy (NotifyDuplicatedActors, on the
+    -- machine that runs the level): the one record of what a copy made (TODO 314: SpawnDuplicatedActors empties the
+    -- game's PlacedActors first - counted from before, a player's copies were missed). Each copied light gets its
+    -- original's settings.
+    local copies   -- { {original, copy}, ... } of the copy that ran last
+    R.post(C.CREATIVE_GS .. ":NotifyDuplicatedActors", function(_, pairs_)
+        local pc = C.session().pc
+        copies = {}
+        pairs_:ForEach(function(k, v)
+            local a, copy = R.valid(k:get()), R.valid(v:get())
+            if a and copy then
+                copies[#copies + 1] = { a, copy }
+                if K.isA(a, K.LIGHT) then giveLight(pc, copy, lightOf(a)) end
+            end
+        end)
+    end)
     function K.copy(pc, model, loc, rot, scale)
-        if not K.isHost(pc) then R.log('WorldKit', 'Copy refused: only the host can make copies'); return nil, "only the host can make copies" end
+        if not C.owns() then R.log('WorldKit', 'Copy refused: only the host can make copies'); return nil, "only the host can make copies" end
         if not valid(model) then R.log('WorldKit', 'Copy refused: the original is gone'); return nil, "the original is gone" end
         R.log('WorldKit', 'Copying %s (asks the game: DuplicateMultipleServer)', tostring(K.fullName(model)))
+        copies = nil
         game(pc.DuplicateMultipleServer, pc, { model }, false)
-        local arr = pc.PlacedActors
-        local new = arr:GetArrayNum() > 0 and arr[arr:GetArrayNum()] or nil
-        if not valid(new) or K.addrOf(new) == K.addrOf(model) then R.log('WorldKit', 'Copy failed: the game made no new actor (actor limit?)'); return nil, "copy failed (actor limit reached?)" end
+        local new = copies and copies[1] and copies[1][2]
+        if not new then R.log('WorldKit', 'Copy failed: the game made no new actor (actor limit?)'); return nil, "copy failed (actor limit reached?)" end
         created(new)
         K.move(pc, new, loc, rot, scale)
         return new
+    end
+    -- A map's starting objects, not a step of the undo: the game's copy of many objects in one call (each placed as the
+    -- player places it, with what the game's place takes; lights get their settings as above). How many were made.
+    function K.copyStart(pc, list)
+        if not C.owns() then R.log('WorldKit', 'Copy refused: only the host can make copies'); return 0 end
+        if #list == 0 then return 0 end
+        copies = nil
+        game(pc.DuplicateMultipleServer, pc, list, false)
+        local made = copies and #copies or 0
+        R.log('WorldKit', 'Starting objects: %d of %d copied (asks the game: DuplicateMultipleServer)', made, #list)
+        return made
     end
     -- Editors that keep objects hear the ones about to be deleted (fn(list)): their part of the step.
     local deleting = {}
@@ -157,10 +195,10 @@ return function(R, C, K, M)
     end
     -- A NEW object of a class, with the game's own creative function. Only classes the game can
     -- save and load (they have an asset id), so the map stays vanilla.
-    -- o: act, awake, frozen, breaks, color {r,g,b}, mat (material indices).
+    -- o: act, awake, frozen, breaks, color {r,g,b}, light (a light's editor settings), mat (material indices).
     function K.spawn(pc, clsPath, loc, rot, scale, o)
         o = o or {}
-        if not K.isHost(pc) then R.log('WorldKit', 'Place refused: only the host can place objects'); return nil, "only the host can place objects" end
+        if not C.owns() then R.log('WorldKit', 'Place refused: only the host can place objects'); return nil, "only the host can place objects" end
         if type(clsPath) ~= "string" then R.log('WorldKit', 'Place refused: unknown object type'); return nil, "unknown object type" end
         local cls = K.class(clsPath)
         if not cls then R.log('WorldKit', 'Place refused: %s is not in the game', clsPath); return nil, "this object type is not in the game (" .. clsPath .. ")" end
@@ -175,7 +213,8 @@ return function(R, C, K, M)
         local new = arr:GetArrayNum() > before and arr[arr:GetArrayNum()] or nil
         if not valid(new) then R.log('WorldKit', 'Place failed: the game placed nothing (object limit?)'); return nil, "not placed (object limit reached?)" end
         created(new)
-        if o.mat and #o.mat > 0 then C.map.set_bytes(new, o.mat); new:InitMaterialsBySavedIndices() end
+        if o.mat and #o.mat > 0 then R.packages.MapKit.set_bytes(new, o.mat); new:InitMaterialsBySavedIndices() end
+        if o.light then giveLight(pc, new, o.light) end
         return new
     end
 
@@ -184,20 +223,35 @@ return function(R, C, K, M)
     -- it (user 11-20: it named an old action of the tools, and Z undid that).
     local CTRL = C.CREATIVE_PC .. ":"
     local function players() return own == 0 and U.depth == 0 and not U.paused end
-    local adding
-    for fn, label in pairs({ PlaceActorServer = "place", DuplicateMultipleServer = "copy" }) do
-        R.pre(CTRL .. fn, function(pc)
-            if players() then adding = { pc = pc, before = pc.PlacedActors:GetArrayNum() }; K.undo.begin(label) end
-        end)
-        R.post(CTRL .. fn, function(pc)
-            local a = adding
-            if not a or a.pc ~= pc then return end
-            adding = nil
-            local arr = pc.PlacedActors
-            for i = a.before + 1, arr:GetArrayNum() do if valid(arr[i]) then created(arr[i]) end end
-            K.undo.finish()
-        end)
-    end
+    local adding, copying
+    R.pre(CTRL .. "PlaceActorServer", function(pc)
+        if players() then adding = { pc = pc, before = pc.PlacedActors:GetArrayNum() }; K.undo.begin("place") end
+    end)
+    R.post(CTRL .. "PlaceActorServer", function(pc)
+        local a = adding
+        if not a or a.pc ~= pc then return end
+        adding = nil
+        local arr = pc.PlacedActors
+        for i = a.before + 1, arr:GetArrayNum() do if valid(arr[i]) then created(arr[i]) end end
+        K.undo.finish()
+    end)
+    -- A player's copy (the host's or a guest's, run here) is a step of the undo, and then the copies are the
+    -- selection, taken on by the drag that made them. The game has that ending - ConfirmDuplicateMultipleServer, to
+    -- the player who copied: select the copies, and with the mouse still down drag them - but nothing of the game
+    -- calls it, so the originals stayed selected and were moved off their copies (TODO 314, Anium 11-20).
+    R.pre(CTRL .. "DuplicateMultipleServer", function(pc)
+        if players() then copying, copies = pc, nil; K.undo.begin("copy") end
+    end)
+    R.post(CTRL .. "DuplicateMultipleServer", function(pc, _, drag)
+        if copying ~= pc then return end
+        copying = nil
+        local made = {}
+        for _, p in ipairs(copies or {}) do created(p[2]); made[#made + 1] = p[2] end
+        K.undo.finish()
+        if #made == 0 then return end
+        R.log('WorldKit', 'Copy: %d made; the copies are selected%s', #made, drag == true and ' and dragged' or '')
+        pc:ConfirmDuplicateMultipleServer(made, drag == true)
+    end)
     -- (the player's Delete: the game's HandleDelete deletes the selection; ProbeEdit live VM2 11-20 — a hook on
     -- DeleteMultipleServer did not take it, live VM1)
     R.pre(CTRL .. "HandleDelete", function(pc)
@@ -215,13 +269,13 @@ return function(R, C, K, M)
     -- 11-20; UpdateSelectedActorsTransforms is called for many other reasons: 48 false steps).
     local stood
     local function pose(a) return { K.getLoc(a), K.getRot(a), K.getScale(a) } end
-    for _, n in ipairs({ "7", "8" }) do
-        R.pre(CTRL .. "InpActEvt_Fire_K2Node_InputActionEvent_" .. n, function(pc)
-            if not (players() and R.native.key_down(R.codes.LEFT_MOUSE)) then return end
-            stood = {}
-            for _, a in ipairs(K.selection(pc)) do local p = K.fullName(a); if p then stood[p] = pose(a) end end
-        end)
-    end
+    -- (only a press that is the game's: one the mods' gizmo took moved the selection with an undo step of its own,
+    -- and a "move" step was recorded over it - live VM2 22.11 a blocker's resize was undone as "move")
+    K.on_game_press(function(pc)
+        if not players() then return end
+        stood = {}
+        for _, a in ipairs(K.selection(pc)) do local p = K.fullName(a); if p then stood[p] = pose(a) end end
+    end)
     local function same(x, y) return math.abs(x - y) < 0.01 end
     R.post(CTRL .. "StopModifyingAndDraggingActor", function(pc)
         local before = stood
@@ -240,13 +294,37 @@ return function(R, C, K, M)
         record(function(e) for _, m in ipairs(moved) do if not e.moves[m[1]] then e.moves[m[1]] = m[2]; e.order[#e.order + 1] = m[1] end end end)
         K.undo.finish()
     end)
-    R.on('world_end', function() adding, own, stood = nil, 0, nil end)
+    R.on('world_end', function() adding, copying, copies, own, stood = nil, nil, nil, 0, nil end)
 
-    -- An object undo placed again has a new name (the game names what it places): editors that keep
-    -- objects by name hear fn(old, new) and follow it (Creative Tools' groups: undoing a delete kept
-    -- the object out of its group).
+    -- An object is another one now - undo placed a deleted one again (the game names what it places), Replace put a
+    -- new one in its place: editors that keep objects by name hear fn(old, new) and follow it (Creative Tools' groups:
+    -- undoing a delete kept the object out of its group; after a Replace the group was left empty, TODO 321).
     local renamed = {}
     function K.on_renamed(fn) renamed[#renamed + 1] = fn end
+    local function rename(old, new)
+        local name = new and K.fullName(new)
+        if name and old and name ~= old then for _, fn in ipairs(renamed) do fn(old, name) end end
+    end
+    -- Replace: the objects of list go and make(pose) puts a new one in each one's place (pose: its path, loc, rot,
+    -- scale) - the old ones first, so at the game's object limit there is room for the new ones (user 11-20: 1334
+    -- selected, "Too many items", 0 replaced). Each new one is its old one now (K.on_renamed, told as it is made). One
+    -- undo step. How many were made.
+    function K.replace(pc, list, make)
+        local poses = {}
+        for _, a in ipairs(list) do
+            if valid(a) then poses[#poses + 1] = { path = K.fullName(a), loc = K.getLoc(a), rot = K.getRot(a), scale = K.getScale(a) } end
+        end
+        local made = 0
+        K.undo.begin("replace")
+        R.finally(function()
+            K.delete(pc, list)
+            for _, pose in ipairs(poses) do
+                local new = make(pose)
+                if new then made = made + 1; rename(pose.path, new) end
+            end
+        end, K.undo.finish)
+        return made
+    end
     -- Undo the last step: label, steps left; or nil, why.
     function K.undo.last(pc)
         local e = table.remove(U.stack)
@@ -258,10 +336,8 @@ return function(R, C, K, M)
             for _, p in ipairs(e.created) do local a = K.resolve(p); if a then alive[#alive + 1] = a end end
             if #alive > 0 then pc:DeselectMultipleActors(K.selection(pc)); K.delete(pc, alive) end
             for _, d in ipairs(e.deleted) do
-                local new = K.spawn(pc, d.cls, d.loc, d.rot, d.scale,
-                    { act = d.o.Activated, awake = d.o.StartAwake, frozen = d.o.IsFreezed, breaks = d.o.BreaksAfterUse, color = d.o.color, mat = d.mat })
-                local name = new and K.fullName(new)
-                if name and d.path and name ~= d.path then for _, fn in ipairs(renamed) do fn(d.path, name) end end
+                rename(d.path, K.spawn(pc, d.cls, d.loc, d.rot, d.scale,
+                    { act = d.o.Activated, awake = d.o.StartAwake, frozen = d.o.IsFreezed, breaks = d.o.BreaksAfterUse, color = d.o.color, light = d.o.light, mat = d.mat }))
             end
             local list = {}
             for _, p in ipairs(e.order) do

@@ -101,6 +101,15 @@ return function(R, C, U, I)
     function U.message(title, text) show(title or R.mod_name(R.owner('UIKit')), text) end
     -- origin: the widget that asked; focus returns to it after the answer.
     function U.question(title, text, on_answer, origin) show(title, text, on_answer, origin) end
+    -- A bug report saved (Core's: the logs, the settings and this moment's state), the player asked whether to open its
+    -- folder (user 11-21: the file's place was only written). The one way every button of it goes.
+    function U.save_report()
+        local path = C.save_report()
+        R.log('UIKit', 'Bug report saved: %s', path)
+        U.question('Bug report', 'Saved to:\n'..path..'\n\nSend this file to the mod author. Open its folder?', function(yes)
+            if yes then os.execute('explorer /select,"'..path:gsub('/', '\\')..'"') end
+        end)
+    end
     local question = '/Game/UserInterface/Information/'
     local function answer(widget, yes)
         local record = dialogs[I.id(widget)]

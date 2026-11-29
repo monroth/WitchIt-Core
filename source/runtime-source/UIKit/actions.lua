@@ -28,7 +28,7 @@ return function(R, C, U, I)
     R.post(I.path('WB_BaseControl', 'ButtonClicked'), function(widget)
         local record = I.record(widget)
         if record and record.click then
-            R.log('UIKit','Click %s',tostring(record.label or record.name or I.id(widget)))
+            R.log('UIKit','Click "%s"%s',tostring(record.label or record.name or I.id(widget)),record.where and ' on '..record.where or '')
             record.click(widget)
         end
     end)

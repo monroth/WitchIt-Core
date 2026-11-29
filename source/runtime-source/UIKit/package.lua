@@ -28,7 +28,7 @@ return function(R, C)
         local id = I.id(screen)
         local state = I.screens[id]
         if state and not R.valid(state.screen) then drop(id, state); state = nil end
-        if not state then state = {screen = screen, actions = {}, menus = {}, tabs = {}}; I.screens[id] = state end
+        if not state then state = {screen = screen, actions = {}, menus = {}}; I.screens[id] = state end
         return state
     end
     function I.forget(screen)
@@ -39,7 +39,7 @@ return function(R, C)
             drop(id, state)
         end
     end
-    for _, module in ipairs({'actions', 'widgets', 'mouse', 'fields', 'dialogs', 'navigation', 'screens', 'browser', 'keybindings', 'labels', 'maplist', 'rules', 'colour'}) do
+    for _, module in ipairs({'actions', 'widgets', 'mouse', 'fields', 'dialogs', 'overlay', 'navigation', 'screens', 'browser', 'keybindings', 'labels', 'colour'}) do
         dofile(directory..module..'.lua')(R, C, U, I)
     end
     -- The building blocks of UIKit's controls (owner screens, game widgets, actions, removal), for
@@ -60,7 +60,7 @@ return function(R, C)
     C.on_session(function(session)
         if not (session.gi and session.pc) then return end
         local message=C.mods.take_message()
-        if message then R.log('UIKit','Showing the modpack mismatch: %s',tostring(message):gsub('\n',' / '));R.next_frame(function() U.message('Modpack mismatch',message) end) end
+        if message then R.log('UIKit','Showing the mods mismatch: %s',tostring(message):gsub('\n',' / '));R.next_frame(function() U.message('Mods differ',message) end) end
     end)
     R.native.on_save(function(event)
         if event.complete and event.success==false then R.log('UIKit','The game reported a failed layout save') end

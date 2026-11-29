@@ -1,19 +1,21 @@
 -- Objects changed: told once a frame, however many changes, with the objects moved and whether
 -- objects of the level came or went (any way, in Creative); a new level drops what was waiting.
+local game = dofile('review-tests/reflection/game.lua')
 local post, on, queue = {}, {}, {}
 local R = {post = function(p, f) post[p:match(':(.+)$')] = f end, on = function(e, f) local was = on[e]; on[e] = was and function(...) was(...); f(...) end or f end,
-    next_frame = function(f) queue[#queue + 1] = f end}
+    next_frame = function(f) queue[#queue + 1] = f end,
+    asset = function(path) return StaticFindObject(path) end}   -- (the runtime's R.asset: the game's own objects in memory)
 -- (the runtime's own: a callback's failure is told, not thrown; a valid object or nil)
 R.call=R.call or function(fn,...) local ok,v=pcall(fn,...) if ok then return v end;print('[Error] '..tostring(v)) end
 R.valid=R.valid or function(v) if v~=nil and (type(v)~='table' or v.IsValid==nil or v:IsValid()) then return v end end
 local function frame() local q = queue; queue = {}; for _, f in ipairs(q) do f() end end
 local K = {}
-local session = {is_creative = true, pc = {IsValid = function() return true end}}
-StaticFindObject = function(path) return {IsValid = function() return true end, path = path} end
+local session = {is_creative = true, pc = game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C', {IsValid = function() return true end})}
+StaticFindObject = function(path) return game.stub('/Script/CoreUObject.Class', {IsValid = function() return true end, path = path}) end
 dofile('candidate/runtime-source/WorldKit/objects.lua')(R, {session = function() return session end, CREATIVE_PC = '/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C'}, K, dofile('candidate/runtime-source/WorldKit/math.lua'))
-local function actor(n, kind) return {IsValid = function() return true end, GetAddress = function() return n end,
+local function actor(n, kind) return game.stub('/Script/Engine.Actor', {IsValid = function() return true end, GetAddress = function() return n end,
     GetFullName = function() return 'Actor /Game/Level.Level:PersistentLevel.Object_' .. n end,
-    IsA = function(_, c) return kind ~= nil and c.path:find(kind, 1, true) ~= nil end} end
+    IsA = function(_, c) return kind ~= nil and c.path:find(kind, 1, true) ~= nil end}) end
 local told = {}
 K.on_changed(function(moved, added) told[#told + 1] = {moved = moved, added = added} end)
 local a, b = actor(1), actor(2)

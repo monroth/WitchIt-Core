@@ -3,9 +3,11 @@
 -- shows it in those sessions too (a teleporter in a match). Elsewhere, Creative's Playtest among
 -- them, the block stays hidden with no look (the game's own objects stand there). Parts load their
 -- assets when they come.
+local dir=debug.getinfo(1,'S').source:match('^@(.+[\\/])')
 return function(R,C,M)
+    dofile(dir..'hide.lua')(R,M)   -- (parts hidden on this machine: M.hide, M.show, M.hidden)
     local looks,kept={},{}   -- block address -> its look; block address -> a part its look leaves alone
-    local together,outline   -- (the kinds outlined together, below)
+    local together,outline,helpers   -- (the kinds outlined together; the 'objects' view's hiding: below)
     -- A part's place: a point in the world, and its turn: yaw, pitch and roll in the world, or with
     -- no yaw the block's own turn (all three axes, as the object of a match takes it) and then the
     -- pitch and roll given.
@@ -46,15 +48,16 @@ return function(R,C,M)
     -- A part the editor's pointer meets (its object trace), and nothing else: no player, camera or
     -- other trace (an object trace takes no notice of the channels).
     local function clickable(c) c:SetCollisionEnabled(1);c:SetCollisionResponseToAllChannels(0) end
-    -- A look's collision: the hidden block parts none, the look's parts their own. (Selecting and
-    -- unselecting a block sets every mesh of it solid or not: after that, again.)
+    -- A look's collision: the hidden block parts none, the look's parts their own - a part hidden here (the
+    -- 'objects' view) none. (Selecting and unselecting a block sets every mesh of it solid or not: after that, again.)
     local function settle(look)
         for _,row in ipairs(look.original) do row.part:SetCollisionEnabled(0) end
         for _,part in ipairs(look) do
-            if look.clicks[part] then clickable(part) elseif solid(part) then part:SetCollisionEnabled(0) end
+            if look.clicks[part] and not M.hidden(part) then clickable(part) elseif solid(part) then part:SetCollisionEnabled(0) end
         end
     end
     local function drop(look,actor)
+        M.show(actor,'objects')
         for _,cancel in ipairs(look.loads) do cancel() end
         for _,part in ipairs(look) do part:K2_DestroyComponent(actor) end
         for _,a in ipairs(look.actors) do if R.valid(a) then a:K2_DestroyActor() end end
@@ -64,15 +67,34 @@ return function(R,C,M)
     -- A marker's label (def.label(info): its text) above it while labels are on: a widget on the
     -- screen at its place, so it faces the camera by itself.
     local HOST=C.HOST_WIDGET
-    M.labels=false
+    -- How the editor shows markers (the Marker view key, this machine only): 'plain'; 'labels' (each with its
+    -- label); 'objects' - only what is seen in play (user 11-22: maps are crowded with markers): a look's real
+    -- objects (L.spawn, L.real), its helpers (every other part, and what a kind draws on the block itself)
+    -- hidden and not met by a click.
+    M.view='plain'
+    local VIEWS={plain='labels',labels='objects',objects='plain'}
+    -- MapMarkers alone says whether a marker block is there (review 11-22: Fill a Pot+ hid its markers too, and a
+    -- guest's look depended on whose hook ran first): shown (the editor, a kind active in the session) it is seen and
+    -- met as its look says; else it is hidden and nothing meets it, on every machine - the game sends a guest that a
+    -- block is hidden, not that it lets things through (live 11-21: guests ran into the hidden cauldron markers).
+    -- (shown again - a playtest back in the editor: what was hidden here comes back; the rest stays as the game has it,
+    -- the aiming preview among them)
+    local hidden={}   -- block address -> true while hidden here
+    local function present(actor,shown)
+        local key=actor:GetAddress()
+        if shown==not hidden[key] then return end
+        hidden[key]=not shown or nil
+        actor:SetActorHiddenInGame(not shown);actor:SetActorEnableCollision(shown)
+    end
     -- Give the block the look of its marker (again after a change).
     local function draw(actor,info)
         local def=M.kindOf(info)
+        present(actor,M.shown(def))
         if not def.look then return end   -- (a kind its own editor draws)
         local key=actor:GetAddress()
         local old=looks[key]
         if old then drop(old,actor) end
-        local list={original=old and old.original or {},loads={},actors={},clicks={},info=info};looks[key]=list
+        local list={original=old and old.original or {},loads={},actors={},clicks={},real={},info=info};looks[key]=list
         if not old then
             for _,part in ipairs(M.values(actor:K2_GetComponentsByClass(M.asset('/Script/Engine.PrimitiveComponent')))) do
                 if not kept[key] or part:GetAddress()~=kept[key]:GetAddress() then
@@ -92,11 +114,12 @@ return function(R,C,M)
             w.WidgetTree.RootWidget=make(w.WidgetTree)
             local part=L.part('/Script/UMG.WidgetComponent',{X=p.X,Y=p.Y,Z=p.Z+z},nil,0)
             part:SetWidgetSpace(1);part:SetDrawAtDesiredSize(true);part:SetPivot(pivot);part:SetWidget(w)
+            return part
         end
         -- A picture (texture) in a colour, size by size, on the screen above the marker, as the game
         -- shows its objects (a cauldron's sign in a match: 64).
         function L.icon(texture,c,z,size)
-            screen(function(tree)
+            return screen(function(tree)
                 local image=StaticConstructObject(M.asset('/Script/UMG.Image'),tree)
                 image:SetDesiredSizeOverride({X=size,Y=size})
                 L.asset(texture,function(value) image:SetBrushFromTexture(value,false) end)
@@ -113,26 +136,32 @@ return function(R,C,M)
             words:SetJustification(1)
             return words
         end,150,{X=.5,Y=1}) end
-        function L.asset(path,ready) list.loads[#list.loads+1]=R.native.on_asset(path,ready) end
+        function L.asset(path,ready) list.loads[#list.loads+1]=R.on_asset(path,ready) end
         -- In the editor a mesh part is what a click on the marker meets.
         local editing=M.editing() and not actor.IsPreview
+        -- (the 'objects' view: a part is a helper - hidden, met by nothing - from its making, whenever it is made, a
+        -- part an asset's arrival adds too, until L.real says it is a real object - review 23.11)
+        local objects=M.view=='objects' and M.editing()
         function L.part(class,position,scale,yaw,pitch,roll)
             local c=component(actor,class,position or p,scale,yaw,pitch,roll);list[#list+1]=c
             if editing and (class=='StaticMeshComponent' or class=='BoxComponent') then list.clicks[c]=true;clickable(c) end
+            if objects then M.hide(actor,'objects',{c}) end
             return c
         end
+        -- A part seen in play as it is here (the kind's real object): kept in the 'objects' view.
+        function L.real(part) list.real[part:GetAddress()]=true;M.show(actor,'objects',part);return part end
         -- A mesh tinted with the marker's colour (its 'Color' parameter).
         function L.mesh(path,scale,mat)
             local c=L.part('StaticMeshComponent',p,scale)
-            local function tint() R.packages.EffectKit.paint(c,info.colour) end
+            local function tint() R.packages.WorldKit.paint(c,info.colour) end
             L.asset(path,function(value) c:SetStaticMesh(value);tint() end)
             if mat then L.asset(mat,function(value) c:SetMaterial(0,value);tint() end) end
             return c
         end
-        -- A Niagara system of the look (its user parameters: params).
-        function L.niagara(path,params)
+        -- A Niagara system of the look.
+        function L.niagara(path)
             local c=L.part('NiagaraComponent')
-            L.asset(path,function(value) c:SetAsset(value,true);R.packages.EffectKit.params(c,params);c:Activate(true) end)
+            L.asset(path,function(value) c:SetAsset(value,true);c:Activate(true) end)
             return c
         end
         -- An actor of the look (a kind's real object): make(init) spawns it with init(actor) run
@@ -151,7 +180,7 @@ return function(R,C,M)
                 for _,mesh in ipairs(M.values(a:K2_GetComponentsByClass(M.asset('/Script/Engine.StaticMeshComponent')))) do
                     local model=mesh.StaticMesh
                     if mesh:IsVisible() and model:IsValid() then
-                        local copy=L.part('StaticMeshComponent',p,nil,0);copy:SetStaticMesh(model)
+                        local copy=L.real(L.part('StaticMeshComponent',p,nil,0));copy:SetStaticMesh(model)
                         copy:K2_AttachToComponent(mesh,FName('None'),2,2,2,false);copy:SetVisibility(false,false)
                         local body=model.BodySetup
                         local shapes=body:IsValid() and body.AggGeom
@@ -159,7 +188,7 @@ return function(R,C,M)
                             +#M.values(shapes.SphylElems)+#M.values(shapes.ConvexElems)>0)) then
                             local lo,hi={},{}
                             mesh:GetLocalBounds(lo,hi)
-                            local box=L.part('BoxComponent',p,nil,0)
+                            local box=L.real(L.part('BoxComponent',p,nil,0))
                             box:K2_AttachToComponent(mesh,FName('None'),2,2,2,false)
                             box:K2_SetRelativeLocation({X=(lo.X+hi.X)/2,Y=(lo.Y+hi.Y)/2,Z=(lo.Z+hi.Z)/2},false,{},false)
                             -- (at least 1 cm thick: a flat mesh, a rune's plane, has none)
@@ -167,14 +196,42 @@ return function(R,C,M)
                         end
                     end
                 end
+                -- (an animated mesh - a chicken, the Luaq, the anvil's hammer, the pumpkin ghost - has no model to copy:
+                -- its box, round it as it stands now and fastened to it, is what the game's pointer meets - TODO 296)
+                for _,mesh in ipairs(M.values(a:K2_GetComponentsByClass(M.asset('/Script/Engine.SkeletalMeshComponent')))) do
+                    if mesh:IsVisible() then
+                        local origin,extent,radius={},{},{}
+                        StaticFindObject('/Script/Engine.Default__KismetSystemLibrary'):GetComponentBounds(mesh,origin,extent,radius)
+                        local box=L.real(L.part('BoxComponent',{X=origin.X,Y=origin.Y,Z=origin.Z},nil,0))
+                        box:K2_AttachToComponent(mesh,FName('None'),1,1,1,false)
+                        box:SetBoxExtent({X=math.max(1,extent.X),Y=math.max(1,extent.Y),Z=math.max(1,extent.Z)},false)
+                    end
+                end
             end
             list.actors[#list.actors+1]=a
             return a
         end
         if def.look then def.look(actor,info,L) end
-        if M.labels and def.label and M.editing() then L.label(def.label(info),info.colour or def.tint) end
+        if M.view=='labels' and def.label and M.editing() then L.label(def.label(info),info.colour or def.tint) end
+        if objects then helpers(actor,list) end
         settle(list)
         if together[info.kind] then outline(actor,true) end
+    end
+    -- The 'objects' view: what a kind drew on the block itself, beside its look's parts (a respawn point's ghost), is
+    -- hidden too (the look's own parts are as they are made: L.part); shown again as the look is dropped.
+    local DECAL='/Script/Engine.DecalComponent'
+    function helpers(actor,list)
+        local skip={}
+        for _,row in ipairs(list.original) do skip[row.part:GetAddress()]=true end
+        if kept[actor:GetAddress()] then skip[kept[actor:GetAddress()]:GetAddress()]=true end
+        local parts={}
+        for _,class in ipairs({PRIMITIVE,DECAL}) do
+            for _,part in ipairs(M.values(actor:K2_GetComponentsByClass(M.asset(class)))) do
+                local a=part:GetAddress()
+                if not skip[a] and not list.real[a] then parts[#parts+1]=part end
+            end
+        end
+        M.hide(actor,'objects',parts)
     end
     -- Kinds whose markers go together (def.together): while one of them is selected in the editor,
     -- every marker of its kind has the game's selection outline.
@@ -246,13 +303,13 @@ return function(R,C,M)
         looks[key]=nil
     end
 
-    -- Labels on and off (the key in the editor): every marker is drawn again.
-    function M.toggle_labels()
-        M.labels=not M.labels
-        R.log('MapMarkers','Marker labels %s',M.labels and 'on' or 'off')
+    -- The next view (the key in the editor): every marker is drawn again.
+    function M.next_view()
+        M.view=VIEWS[M.view]
+        C.state('MapMarkers','Marker view',M.view=='objects' and 'objects - only what is seen in play' or M.view)
         for _,row in ipairs(M.markers()) do M.look(row.actor,row.info) end
     end
-    R.on('world_end',function() M.labels=false end)
+    R.on('world_end',function() M.view='plain' end)
     -- A block placed, moved, changed or taken away in the editor (other: its marker, nil for a block
     -- that is no marker): the markers whose look depends on it (def.depends(info, other)) are drawn
     -- again.
@@ -279,16 +336,33 @@ return function(R,C,M)
     M.onEditor.on('layout_loaded',function()
         for _,row in ipairs(M.markers()) do M.look(row.actor,row.info) end
     end)
-    -- A marker block that arrives (placed, loaded or replicated to a guest), or is there when the
+    -- A marker block that arrives (placed, loaded or replicated to a guest; on a guest also when the host changed its
+    -- record - MapKit's mapkit.block, TODO 316), or is there when the
     -- session's mode becomes known, gets its look: in the editor, or in a session its kind is
-    -- active in. Never in a vanilla session.
+    -- active in; elsewhere it is hidden (present). Then its listeners hear it (M.on_arrival). Never in
+    -- a vanilla session.
     local placeable='/Game/Blueprints/StaticProps/Placeable/BP_PlaceableStaticProp.BP_PlaceableStaticProp_C'
+    -- (the markers that arrived, told once a frame: which kinds, drawn or hidden - live 11-21 some guests'
+    -- markers were not recognized and no log said which)
+    local arrived
     C.scoped(function(s) return s.mode~='vanilla' and s.mode~='none' end).actors(placeable..':InitMaterialsBySavedIndices',placeable,function(actor)
-        local info,def=M.marker(actor)
+        local info,def=M.reread(actor)
         if not info then return end
-        -- (elsewhere nothing meets it, on every machine: the game sends a guest that a block is hidden, not that it
-        -- lets things through - live 11-21 guests ran into the hidden cauldron markers and the camera into them)
-        if M.shown(def) then M.look(actor,info) else actor:SetActorEnableCollision(false) end
+        local shown=M.shown(def)
+        if shown then M.look(actor,info) else present(actor,false) end
+        M.arrived(actor,info,def)
+        if not arrived then
+            arrived={}
+            R.next_frame(function()
+                local parts={}
+                for name,n in pairs(arrived) do parts[#parts+1]=name..' '..n end
+                table.sort(parts)
+                R.log('MapMarkers','Markers arrived: %s',table.concat(parts,', '))
+                arrived=nil
+            end)
+        end
+        local name=tostring(def.title or def.name)..(shown and ' (drawn)' or ' (hidden, nothing meets it)')
+        arrived[name]=(arrived[name] or 0)+1
     end)
     for _,method in ipairs({'SelectForEditing','UnselectFromEditing'}) do
         M.onEditor.post('/Game/Blueprints/StaticProps/Placeable/BP_PlaceableActor.BP_PlaceableActor_C:'..method,function(actor)
@@ -332,12 +406,12 @@ return function(R,C,M)
             for _,cancel in ipairs(look.loads) do cancel() end
             for _,a in ipairs(look.actors) do if R.valid(a) then a:K2_DestroyActor() end end
         end
-        looks[key],kept[key],pending[key]=nil,nil,nil
+        looks[key],kept[key],pending[key],hidden[key]=nil,nil,nil,nil
         -- (deleted in the editor: 0, destroyed)
         if reason==0 and actor:IsA(placeable) and not actor.IsPreview then M.changed(actor,look and look.info or M.marker(actor)) end
     end)
     R.on('world_end',function()
         for _,look in pairs(looks) do for _,cancel in ipairs(look.loads) do cancel() end end
-        looks,kept,pending,batch,together={},{},{},nil,{}
+        looks,kept,pending,batch,together,hidden={},{},{},nil,{},{}
     end)
 end

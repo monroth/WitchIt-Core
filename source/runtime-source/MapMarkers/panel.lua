@@ -54,8 +54,7 @@ return function(R,C,U,M)
         local def=M.kindOf(first);local spec=def.panel
         C.state('MapMarkers','Marker panel',spec and ('shown for '..tostring(def.title)) or 'not shown - the kind has its own editor')
         if not spec then return end   -- (a kind with its own editor)
-        local host=M.host()
-        local P={w=w,first=first,selected=selected,host=host}
+        local P={w=w,first=first,selected=selected}
         local function native(kind,parent)
             local widget=StaticConstructObject(M.asset('/Script/UMG.'..kind),w.WidgetTree)
             if parent then parent:AddChild(widget) end
@@ -92,7 +91,7 @@ return function(R,C,U,M)
             data.Color={X=c.R,Y=c.G,Z=c.B};data.Parent=w
             data.IsInitial=false;data.IsSelected=false
             tile.ItemData=data;tile.ParentWidget=w;tile.Color=data.Color
-            tile.bIsFocusable=index~=nil;tile:SetIsEnabled(host or index==nil)
+            tile.bIsFocusable=index~=nil
             swatches[tile:GetAddress()]={colour=c}
             tile:SetButtonParameters();paintSwatch(tile)
             if index then choices[#choices+1]={widget=tile,index=index} end
@@ -121,15 +120,10 @@ return function(R,C,U,M)
         -- fn() after every change (a kind's own parts of the panel).
         function P.repaint(fn) repaints[#repaints+1]=fn end
         -- value: the new value, or fn(old) -> new value for each marker.
-        -- (only the host places and changes markers)
         local function change(key,value)
-            if not M.host() then C.state('MapMarkers','Marker change','refused - only the host changes markers');return end
             for _,row in ipairs(selected) do
-                local before={};for k,v in pairs(row.info) do before[k]=v end
                 if type(value)=='function' then row.info[key]=value(row.info[key]) else row.info[key]=value end
-                M.stamp(row.actor,row.info);M.look(row.actor,row.info)
-                -- (what depended on the marker as it was, and depends on it now)
-                M.changed(row.actor,before);M.changed(row.actor,row.info)
+                M.set(row.actor,row.info)
             end
         end
         P.change=change
@@ -140,7 +134,7 @@ return function(R,C,U,M)
             local scale=native('ScaleBox',frame);scale:SetStretch(2);scale:SetStretchDirection(1)
             local widget=cooked(el,'WB_TabButton',scale)
             widget.LabelText=FText(label);widget.Label:SetText(widget.LabelText)
-            widget:SetActiveState(false);widget:SetIsEnabled(host);widget.bIsFocusable=true
+            widget:SetActiveState(false);widget.bIsFocusable=true
             action(widget,{click=click})
             return widget
         end
@@ -158,7 +152,9 @@ return function(R,C,U,M)
             slot:SetHorizontalAlignment(1);slot:SetVerticalAlignment(1)
             local row=native('HorizontalBox',frame)
             local labelBox=box(nil,withTrack and (withReset and 148 or 180) or 298,32);auto(row,labelBox);labelBox:AddChild(labelScale)
-            label:SetJustification(2);labelScale:SetStretch(2);labelScale:SetStretchDirection(1)
+            -- (a label too wide for its place shrinks to its width; fitted to the place's height too, it was drawn at
+            -- half the size of the check boxes' labels beside it, live VM2 23.11)
+            label:SetJustification(2);labelScale:SetStretch(3);labelScale:SetStretchDirection(1)
             space(row,8)
             for _,child in ipairs({extras.ValueFill,control.DefaultValueIndicator}) do
                 child:SetVisibility(1);grid:AddChildToGrid(child,0,2)
@@ -192,9 +188,10 @@ return function(R,C,U,M)
             widget.MinimumValue=lo;widget.MaximumValue=hi;widget.StepSize=step
             widget.bRoundToIntegers=step>=1;widget.bTimeValueInSeconds=false;widget.UIMultiplyFactor=1
             widget.ValueSuffix=FText(suffix);widget.DefaultFloatValue=default or read()
-            widget.bIsFocusable=true;widget:SetIsEnabled(host)
+            widget.bIsFocusable=true
+            -- (its label in the game's own size, as the check boxes beside it: live VM2 22.11 a size of its own
+            -- left the map camera's "Map size" much smaller than "Auto size" over it)
             if layout then
-                local font=widget.DescriptiveLabelText.Font;font.Size=14;widget.DescriptiveLabelText:SetFont(font)
                 widget.TextFocusColor=widget.TextColor;widget:ChangeTextColor(widget.TextColor)
                 numericLayout(widget,layout=='radius',default~=nil)
             end
@@ -230,7 +227,7 @@ return function(R,C,U,M)
             frame.Slot:SetPadding({Left=10,Right=10,Top=0,Bottom=0})
             local widget=cooked(el,'WB_CheckBoxWithLabel',frame)
             widget.DescriptiveLabel=FText(label);widget.DescriptiveLabelText:SetText(widget.DescriptiveLabel)
-            widget.bIsFocusable=true;widget:SetIsEnabled(host)
+            widget.bIsFocusable=true
             local record={}
             local function set(value)
                 record.value=value;record.painting=true;widget:SetIsCheckedWithoutEvent(value);record.painting=false
@@ -272,15 +269,13 @@ return function(R,C,U,M)
             end
             if spec.colourFields then spec.colourFields(P) end
             -- (any colour: wherever a mod offers a colour window for a colour place)
-            if host then
-                U.colour_place({widget=showcase,title=def.title..' colour',
-                    get=function() local c=first.colour;return {R=c.R,G=c.G,B=c.B} end,
-                    set=function(c)
-                        change('colour',{R=c.R,G=c.G,B=c.B,A=1})
-                        -- (the panel may have been built again since: only its own squares are painted)
-                        if R.valid(showcase) and swatches[showcase:GetAddress()] then sync() end
-                    end})
-            end
+            U.colour_place({widget=showcase,title=def.title..' colour',
+                get=function() local c=first.colour;return {R=c.R,G=c.G,B=c.B} end,
+                set=function(c)
+                    change('colour',{R=c.R,G=c.G,B=c.B,A=1})
+                    -- (the panel may have been built again since: only its own squares are painted)
+                    if R.valid(showcase) and swatches[showcase:GetAddress()] then sync() end
+                end})
         end
         P.content=content
         -- Markers that go together (def.together, all outlined while one is selected): how many.

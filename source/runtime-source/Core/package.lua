@@ -2,7 +2,9 @@ local dir=debug.getinfo(1,'S').source:match('^@(.+[\\/])')
 return function(R)
     local C={}
     local gp=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+    local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
     local current={role='offline',mode='none',is_creative=false,is_playtest=false,is_vanilla_session=true}
+    local known   -- (the session's facts its listeners were last told, as one line: see refresh)
     local listeners={}
     local transport   -- (Core's side of the mod data channel: net.lua, made below)
     -- The session as a mod sees it (owner: the mod; nil - the caller, from the stack). A synced mod a guest has and
@@ -10,20 +12,19 @@ return function(R)
     -- already does nothing that a vanilla session must not have (user 11-21: nothing is taken from a guest).
     local views={}
     function C.session_of(owner)
-        if current.role~='client' or not owner or not C.mods or C.mods.host_has(owner) then return current end
+        if current.role=='offline' or not owner or not C.mods or C.mods.host_has(owner) then return current end
         local view=views[owner]
         if not view then
             view={}
             for k,v in pairs(current) do view[k]=v end
             view.is_vanilla_session,view.mode=true,'vanilla'
             views[owner]=view
-            C.state(owner,'Session','vanilla here - the host has no '..R.mod_name(owner))
+            C.state(owner,'Session','vanilla here - the host has no '..R.mod_name(owner)..' in this match')
         end
         return view
     end
-    -- (the mod asking: the nearest mod on the stack past Core; Core's own call - none past it - is Core's.
-    -- Live 11-21 R.owner('Core') alone stopped Core at start: Core asks too, and no mod was past it.)
-    local function asker() local ok,id=pcall(R.owner,'Core');return ok and id or 'Core' end
+    -- (the mod asking: the nearest mod on the stack past Core; Core's own call - none past it - is Core's)
+    local function asker() return R.owner('Core') or 'Core' end
     function C.session() return C.session_of(asker()) end
     -- Which side of the match this machine is, from the session's role (audit 11-20: spelled ad hoc in every mod).
     -- C.owns(s): the machine runs the match - the host, or offline (Creative editing alone); C.guest(s): a guest
@@ -72,14 +73,23 @@ return function(R)
     function C.on_playtest(fn) playtest_listeners[#playtest_listeners+1]=fn end
     local function className(object) return object:GetClass():GetFName():ToString() end
     local modeOf=dofile(dir..'mode.lua')
-    local function refresh(world,pc)
+    -- The session, derived from the game: the runtime's world and local player (the one place that follows them), the
+    -- world's network mode, its game objects and the options in force, and what the mods of the online session say.
+    -- It is derived again at each moment one of these can change (the events below) and nothing else writes it; its
+    -- listeners hear it only when a fact really changed (review 11-22: every one of 14 events told every mod - the rules
+    -- went to every guest 6-7 times a map, and AutoHost, WorldKit and the HUD each worked the role out again).
+    local function derive(world,pc)
         local s={world=world,pc=pc,is_vanilla_session=not C.mods or C.mods.vanilla_session(),is_official=C.mods~=nil and C.mods.official_session()}
         if world then
             s.gm=R.valid(gp:GetGameMode(world));s.gs=R.valid(gp:GetGameState(world))
             s.gi=R.valid(gp:GetGameInstance(world))
         end
+        -- The role is the world's network mode, right from the world's first moment (user 11-21: it was read from the game
+        -- mode and the local player, and at each map's begin, before they were there, a host or a guest read offline -
+        -- a guest stayed offline a whole match, a host took its own old messages): a server this machine runs (host), a
+        -- server it is connected to (client), or no server at all (offline: menus, Creative alone).
         s.role='offline'
-        if s.gi and s.gi.IsCurrentlyInMatch then s.role=s.gm and 'host' or s.pc and 'client' or 'offline' end
+        if world and not system:IsStandalone(world) then s.role=system:IsServer(world) and 'host' or 'client' end
         s.is_creative=s.gs~=nil and className(s.gs)=='B_CreativeGameState_C'
         s.is_playtest=s.is_creative and s.gs.IsPlayTestMode==true
         if s.gi then
@@ -87,16 +97,32 @@ return function(R)
             local mode=options and R.valid(options.GameMode)
             if mode then s.mode_id=mode:GetFName():ToString() end
         end
-        s.mode=modeOf(s,C.map,C.mods and C.mods.host_mode())
-        current,views=s,{}
+        s.mode=modeOf(s,C.modes,C.mods and C.mods.host_mode())
+        return s
+    end
+    local function address(object) return object and tostring(object:GetAddress()) or '-' end
+    -- (its facts, as one line to compare: the objects by address, and the join's mod message - a new one is shown
+    -- when the session has a player, UIKit)
+    local function facts(s)
+        return table.concat({address(s.world),address(s.pc),address(s.gi),address(s.gm),address(s.gs),s.role,s.mode,
+            tostring(s.mode_id),tostring(s.is_creative),tostring(s.is_playtest),tostring(s.is_vanilla_session),
+            tostring(s.is_official),tostring(C.mods and C.mods.message)},'|')
+    end
+    local function refresh()
+        local s=derive(R.local_player())
+        local now=facts(s)
+        if now==known then return end
+        known,current,views=now,s,{}
         -- (the session as every mod's scope sees it: role, mode and where the mode came from)
         local source=s.role=='client' and (s.is_vanilla_session and 'a vanilla server' or 'the host, when joined')
             or s.role=='host' and 'this game' or 'no server'
         C.state('Core','Session',('%s, mode %s (%s), level %s'):format(s.role,s.mode,source,
-            C.level(world) or '-'))
+            C.level(s.world) or '-'))
         for _,fn in ipairs(listeners) do fn(current) end
+        -- (what the host sent for this level, kept until this game is there with its game state: net.lua)
+        transport.flush()
         -- (a world that ends takes its Playtest with it: no change to tell)
-        if not world then playtest=false
+        if not s.world then playtest=false
         elseif s.is_playtest~=playtest then
             playtest=s.is_playtest
             for _,fn in ipairs(playtest_listeners) do fn(current) end
@@ -105,212 +131,41 @@ return function(R)
     C.scoped=dofile(dir..'scope.lua')(R,C)
     dofile(dir..'game.lua')(R,C)
     C.files=dofile(dir..'files.lua')(R)
-    C.report=dofile(dir..'report.lua')(R)
-    C.map=dofile(dir..'map.lua')(R,C)
-    C.catalog=dofile(dir..'catalog.lua')(R,C)
-    -- (with the state of this moment: every mod's states, the session, what this server or its host said of itself and
-    -- the match options - user 11-21: a rare problem cannot be logged ahead, it is looked at when it happens)
-    function C.save_report()
-        local lines={('Saved %s'):format(os.date('%Y-%m-%d %H:%M:%S')),''}
-        local s=current
-        lines[#lines+1]=('Session: role %s, mode %s, level %s, vanilla %s, official %s, creative %s, playtest %s'):format(
-            tostring(s.role),tostring(s.mode),tostring(C.level(s.world)),tostring(s.is_vanilla_session),tostring(s.is_official),tostring(s.is_creative),tostring(s.is_playtest))
-        if C.mods then
-            lines[#lines+1]='This server says (hosting): '..(C.mods.identity and R.json.encode(C.mods.identity) or 'nothing - not hosting')
-            lines[#lines+1]='The host said (joined): '..tostring(C.mods.host_mode() or 'no host')
-        end
-        local options=s.gi and C.options(s)
-        if options then
-            local o={}
-            for _,name in ipairs({'IsPublic','UsePassword','MaxPlayers','HideTime','SeekTime','RequiredPlayersPerTeam','WitchLives','TeamSwitchingOption','IsTournamentMode','IsLiveGameRuleEditingAllowed','CustomMapSelected'}) do
-                o[#o+1]=name..'='..tostring(options[name])
-            end
-            lines[#lines+1]='Match options: '..table.concat(o,', ')
-        end
-        -- The game's own objects as they are now - every field of each (user 11-21: the first report held only what
-        -- the mods knew; the fault was in the game's online session, which it did not show). Objects: the game
-        -- instance and its match manager, the game state and mode, this player's controller and state, and every
-        -- online session object, the game's session and the online subsystems.
-        local function value(v)
-            local t=type(v)
-            if t~='userdata' then return tostring(v) end
-            for _,how in ipairs({'ToString','GetFullName','GetArrayNum'}) do
-                local ok,out=pcall(function() return v[how](v) end)
-                if ok and out~=nil then return how=='GetArrayNum' and ('array of '..tostring(out)) or tostring(out) end
-            end
-            return tostring(v)
-        end
-        local function dump(label,object)
-            if not R.valid(object) then lines[#lines+1]=label..': none';return end
-            lines[#lines+1]=''
-            lines[#lines+1]=label..': '..object:GetFullName()
-            local class=object:GetClass()
-            while R.valid(class) do
-                class:ForEachProperty(function(p)
-                    local name=p:GetFName():ToString()
-                    local ok,v=pcall(function() return value(object[name]) end)
-                    lines[#lines+1]=('  %s = %s'):format(name,(ok and v or 'unreadable'):sub(1,300))
-                end)
-                local ok,super=pcall(function() return class:GetSuperStruct() end)
-                class=ok and super or nil
-                if R.valid(class) and class:GetFName():ToString()=='Object' then break end
-            end
-        end
-        local gi=R.valid(s.gi)
-        dump('Game instance',gi)
-        -- (the game instance's own helpers for sessions, servers and Steam joins: each with all its fields)
-        if gi then
-            for _,field in ipairs({'SessionManager','SteamBeaconManager','SessionSearch','NewMasterServerManager','ServerStatManager','ServerQuestInterface','TournamentManager'}) do
-                local ok,o=pcall(function() return gi[field] end)
-                if ok then dump('Game instance '..field,o) end
-            end
-        end
-        dump('Match manager',gi and gi.ObjectiveMatchManager)
-        dump('Game state',s.gs)
-        dump('Game mode',s.gm)
-        dump('Player controller',s.pc)
-        dump('Player state',R.valid(s.pc) and s.pc.PlayerState)
-        -- (and every live object of the game whose class is about sessions, online play, Steam or EOS - found by
-        -- name over all objects, so nothing has to be guessed ahead)
-        local found={}
-        ForEachUObject(function(o)
-            local ok,name=pcall(function() return o:GetClass():GetFName():ToString() end)
-            if ok and name and (name:find('Session') or name:find('Online') or name:find('Steam') or name:find('EOS') or name:find('Presence') or name:find('Lobby'))
-                and not o:GetFName():ToString():find('^Default__') and not name:find('Function') and not name:find('Property') and not name:find('Class$') then
-                found[#found+1]=o
-            end
-        end)
-        lines[#lines+1]=''
-        lines[#lines+1]=('Online objects: %d'):format(#found)
-        for i,o in ipairs(found) do if i<=60 then dump('Online '..i,o) end end
-        -- (the game's own answers about its session and its sign-in: these live behind functions, not fields - the
-        -- online session subsystem and the identity subsystem, asked as the game asks them)
-        local function deep(v,depth)
-            if type(v)=='table' and depth<=3 then
-                local parts={}
-                for k,inner in pairs(v) do parts[#parts+1]=tostring(k)..'='..deep(inner,depth+1) end
-                table.sort(parts)
-                return '{'..table.concat(parts,', ')..'}'
-            end
-            local plain=value(v)
-            if type(v)~='userdata' or depth>3 then return plain end
-            -- (an object the game hands back: every field of it)
-            local okC,class=pcall(function() return v:GetClass() end)
-            if okC and R.valid(class) and R.valid(v) then
-                local parts={}
-                while R.valid(class) and class:GetFName():ToString()~='Object' do
-                    class:ForEachProperty(function(p)
-                        local name=p:GetFName():ToString()
-                        local ok,inner=pcall(function() return deep(v[name],depth+1) end)
-                        parts[#parts+1]=name..'='..(ok and inner or 'unreadable')
-                    end)
-                    local okS,super=pcall(function() return class:GetSuperStruct() end)
-                    class=okS and super or nil
-                end
-                return '{'..table.concat(parts,', ')..'}'
-            end
-            local okS,struct=pcall(function() return v:GetStruct() end)
-            if not (okS and R.valid(struct)) then return plain end
-            local parts={}
-            struct:ForEachProperty(function(p)
-                local name=p:GetFName():ToString()
-                local ok,inner=pcall(function() return deep(v[name],depth+1) end)
-                parts[#parts+1]=name..'='..(ok and inner or 'unreadable')
-            end)
-            return '{'..table.concat(parts,', ')..'}'
-        end
-        local function ask(label,object,fn,...)
-            if not R.valid(object) then return end
-            local args=table.pack(...)
-            local ok,result=pcall(function() return object[fn](object,table.unpack(args,1,args.n)) end)
-            lines[#lines+1]=('%s %s: %s'):format(label,fn,ok and deep(result,0):sub(1,4000) or ('failed - '..tostring(result)))
-        end
-        lines[#lines+1]=''
-        local okSub,sessionSubsystem=pcall(FindFirstOf,'OnlineSessionSubsystem')
-        sessionSubsystem=okSub and sessionSubsystem or nil
-        -- (the game names its session itself: the game instance's CurrentOnlineSessionName - live 11-21 'GameSession'
-        -- answered 'no session' while one ran)
-        local current=R.valid(s.gi) and s.gi.CurrentOnlineSessionName:ToString() or ''
-        lines[#lines+1]='Session name in use: '..current
-        for _,name in ipairs({current,'GameSession','PartySession'}) do
-            ask('Session '..name,sessionSubsystem,'GetSessionState',FName(name))
-            ask('Session '..name,sessionSubsystem,'GetNamedSession',FName(name))
-            ask('Session '..name,sessionSubsystem,'GetSessionSettings',FName(name))
-        end
-        ask('Sessions',sessionSubsystem,'GetNumSessions')
-        local okId,identity=pcall(FindFirstOf,'OnlineIdentitySubsystem')
-        identity=okId and identity or nil
-        ask('Sign-in',identity,'GetLoginStatus',0)
-        ask('Sign-in',identity,'GetUniquePlayerId',0)
-        -- (each server the server list found, with everything it says of itself)
-        local okList,lists=pcall(FindAllOf,'WB_ServerListBase_C')
-        for _,list in ipairs(okList and lists or {}) do
-            local okS,servers=pcall(function() return R.values(list.FoundServers) end)
-            for i,data in ipairs(okS and servers or {}) do
-                local told={}
-                pcall(function() data.ExtraSettings:ForEach(function(k,v)
-                    local d=v:get().Data
-                    told[#told+1]=k:get():ToString()..'='..(d.Type==6 and R.text(d.AsString) or tostring(d.AsInt)..'/'..tostring(d.AsBool))
-                end) end)
-                table.sort(told)
-                local okN,name=pcall(function() return R.text(data:GetServerName()) end)
-                lines[#lines+1]=('Listed server %d: %s - %s'):format(i,okN and name or '?',table.concat(told,', '))
-            end
-        end
-        -- Probes: Lua files in Saved/WitchItRuntime/probes run now, in this game as it is, and what they return goes
-        -- in the report (user 11-21: a rare state cannot be logged ahead - a probe is written while it lasts, and
-        -- this button runs it, no restart). A probe is function(R, C) -> text.
-        for _,name in ipairs(R.native.file_list(R.saved_root..'probes') or {}) do
-            if name:match('%.lua$') then
-                local ok,result=pcall(function() return dofile(R.saved_root..'probes/'..name)(R,C) end)
-                lines[#lines+1]=''
-                lines[#lines+1]='Probe '..name..(ok and ':' or ' failed:')
-                lines[#lines+1]=tostring(result)
-            end
-        end
-        lines[#lines+1]=''
-        lines[#lines+1]='States of every mod now:'
-        local keys={}
-        for key in pairs(states) do keys[#keys+1]=key end
-        table.sort(keys)
-        for _,key in ipairs(keys) do lines[#lines+1]=key:gsub('%z',' / ')..': '..tostring(states[key]) end
-        return C.report.save(dir..'../',table.concat(lines,'\n'))
-    end
-    C.saved_rules=dofile(dir..'rules.lua')(R,C)
+    C.report=dofile(dir..'report.lua')(R,C)
+    C.modes=dofile(dir..'modes.lua')(R,C)
+    -- (the report's state of this moment: report.lua, with the session and every mod's states)
+    function C.save_report() return C.report.save(dir..'../',C.report.now(current,states)) end
     local net;net,transport=dofile(dir..'net.lua')(R,C)
     C.net=net
     C.abilities=dofile(dir..'abilities.lua')(R,C)
     -- (the level each world is, in the log: which map a match went on to, e.g. after a surrender)
+    -- The moments a fact of the session can change; at each it is derived again (told only if it changed).
+    -- A world begins and ends, and its local player arrives (the runtime's).
     R.on('world_begin',function(world)
         R.log('Core','World begin %s',C.level(world) or '?')
-        refresh(world,nil)
-        transport.arrived(world)
+        refresh()
     end)
-    R.on('local_player',function(pc) refresh(pc:GetWorld(),pc) end)
-    -- (the game marks the session in a match after a guest's player can already be there: the session is told again
-    -- then - live 11-21 a guest stayed offline the whole match once the host's mode message, which used to retell it,
-    -- was gone)
-    R.post('/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C:SetIsCurrentlyInMatch',function() refresh(current.world,current.pc) end)
-    -- (back in the main menu: off the server, what waited for a level is nobody's. Not by the role - at a world's
-    -- begin a guest's player is not there yet and the role reads offline, and travel passes a map between: live
-    -- VM2 11-21 the host's mode and rules for Stoneage were dropped on arriving there, the match was vanilla)
-    R.post('/Game/UserInterface/WB_MainMenu.WB_MainMenu_C:Construct',function() transport.left() end)
+    R.on('local_player',refresh)
     R.on('world_end',function()
         R.log('Core','World end role=%s mode=%s',current.role,current.mode)
-        refresh(nil,nil)
+        refresh()
     end)
-    R.post('/Game/Blueprints/Core/B_GameMode.B_GameMode_C:Initialize',function(gm) refresh(gm:GetWorld(),current.pc) end)
+    -- The options in force switch from the next match's to this match's (C.options: the mode reads them).
+    R.post('/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C:SetIsCurrentlyInMatch',refresh)
+    -- (back in the main menu: off the server, what waited for a level is nobody's. Not at a world's end: travel passes
+    -- a map between - live VM2 11-21 the host's mode and rules for Stoneage were dropped on arriving there)
+    R.post('/Game/UserInterface/WB_MainMenu.WB_MainMenu_C:Construct',function() transport.left() end)
+    -- The game mode (the host's) and the game state (a guest's comes later, by replication: the HUD's first showing
+    -- is the game's sign that it is there) are there.
+    R.post('/Game/Blueprints/Core/B_GameMode.B_GameMode_C:Initialize',refresh)
+    for _,method in ipairs({'Initialize','ShowHUD','ShowTeamSelectionObjective'}) do
+        R.post('/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C:'..method,refresh)
+    end
+    -- Creative's Playtest begins or ends (the host's game mode, every machine's game state).
     local CREATIVE='/Game/Blueprints/Gamemodes/CreativeMode/'
     for _,path in ipairs({'B_CreativeGameState.B_CreativeGameState_C:TogglePlayTestMultiCast','B_CreativeGameState.B_CreativeGameState_C:OnRep_IsPlayTestMode',
         'B_CreativeGameMode.B_CreativeGameMode_C:BeginPlayTest','B_CreativeGameMode.B_CreativeGameMode_C:EndPlayTest'}) do
-        R.post(CREATIVE..path,function(object) refresh(object:GetWorld(),current.pc) end)
-    end
-    for _,method in ipairs({'Initialize','ShowHUD','ShowTeamSelectionObjective'})do
-        -- (the game's HUD is up: the session's game state is there now; the world and player are the
-        -- runtime's, followed at the same events - audit 11-20: Core found them a second time)
-        R.post('/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C:'..method,function()
-            refresh(R.local_player())
-        end)
+        R.post(CREATIVE..path,refresh)
     end
     -- The game's pause menu, on Exit (Surrender), first takes the match's custom-match mark away (as for
     -- leaving to the main menu) and only then asks whether to surrender; a surrender keeps the player in
@@ -335,10 +190,6 @@ return function(R)
         end)
     end
     -- Who ended a connection, on either side: the kick and return-to-menu calls.
-    local function shown(value)
-        local ok,text=pcall(function() return value:ToString() end)
-        return ok and text or tostring(value)
-    end
     for _,path in ipairs({'/Game/Blueprints/UserInterface/B_MenuUIManager.B_MenuUIManager_C:ShowMessageDialog',
         '/Script/Engine.PlayerController:ClientWasKicked',
         '/Script/Engine.PlayerController:ClientReturnToMainMenuWithTextReason',
@@ -346,12 +197,12 @@ return function(R)
         '/Script/PropWitchHuntModule.ProjectVersionBlueprint:KickPlayer'}) do
         R.post(path,function(_,...)
             local parts={}
-            for i=1,select('#',...) do parts[i]=shown((select(i,...))) end
+            for i=1,select('#',...) do parts[i]=C.report.describe((select(i,...))) end
             R.log('Core','%s %s',path:match('([^:]+)$'),table.concat(parts,' '))
         end)
     end
-    C.mods=dofile(dir..'mods.lua')(R,C,transport,function() refresh(current.world,current.pc) end)
+    -- (and what the online session's mods say: hosting, joining, the host's identity, the main menu)
+    C.mods=dofile(dir..'mods.lua')(R,C,transport,refresh)
     C.memory=dofile(dir..'memory.lua')(R,C)
-    C.rules=dofile(dir..'rulebook.lua')(R,C)
     return C
 end

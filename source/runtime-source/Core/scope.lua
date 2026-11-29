@@ -17,7 +17,6 @@ return function(R, C)
         end
         return {
             pre = function(path, fn, raw) R.pre(path, gate(fn), raw) end,
-            observe = function(path, fn) R.observe(path, gate(fn)) end,
             post = function(path, fn) R.post(path, gate(fn)) end,
             on = function(event, fn) R.on(event, gate(fn)) end,
             session = function(fn) C.on_session(gate(fn)) end,

@@ -1,10 +1,13 @@
+local game=dofile('review-tests/reflection/game.lua')
+local PLAYER='/Game/Blueprints/Player/B_PlayerController.B_PlayerController_C'
 local pre, post, queue, restored = {}, {}, {}, {}
 local pc={bShowMouseCursor=false,mode='IM_GameOnly',GetAddress=function() return 1 end}
 local function widget(id)
-    return {GetAddress=function() return id end,SetUserFocus=function() restored[#restored+1]=id end,SetKeyboardFocus=function() end}
+    return game.stub('/Script/UMG.UserWidget',{GetAddress=function() return id end,SetUserFocus=function() restored[#restored+1]=id end,SetKeyboardFocus=function() end})
 end
 local original=widget(2)
-local session={pc=pc,gi={MenuUIManager={CurrentMenuState=8,MenuStateWidgets={ForEach=function(_,fn) fn({get=function() return 8 end},{get=function() return original end}) end}}},is_creative=true}
+local session={pc=pc,gi=game.stub('/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C',{MenuUIManager=game.stub('/Game/Blueprints/UserInterface/B_MenuUIManager.B_MenuUIManager_C',
+    {CurrentMenuState=8,MenuStateWidgets={ForEach=function(_,fn) fn({get=function() return 8 end},{get=function() return original end}) end}})}),is_creative=true}
 local R={log=function() end,pre=function(path,fn) pre[path]=fn end,post=function(path,fn) post[path]=fn end,valid=function(x) return x~=nil end}
 function R.next_frame(fn)
     local job={fn=fn}; queue[#queue+1]=job
@@ -27,29 +30,32 @@ function library:SetInputMode_GameAndUIEx(controller,focus,lock,hide,flush)
     assert(flush==false); pre[umg..'GameAndUIEx'](self,controller,focus,lock,hide,flush); controller.mode='IM_GameAndUI'
 end
 function library:SetFocusToGameViewport() restored[#restored+1]='viewport' end
+game.stub('/Script/UMG.WidgetBlueprintLibrary',library)
 local I={resets={},managers='/Game/Blueprints/UserInterface/',path=path,id=function(w) return w:GetAddress() end,string=function(t) return t end}
 I.object=function(name)
-    if name=='/Script/Engine.Default__GameplayStatics' then return {GetGameInstance=function(_,context) assert(context==pc or context==original);return session.gi end} end
+    if name=='/Script/Engine.Default__GameplayStatics' then return game.stub('/Script/Engine.GameplayStatics',{GetGameInstance=function(_,context) assert(context==pc or context==original);return session.gi end}) end
     if name:find('Default__WidgetBlueprintLibrary',1,true) then return library end
-    if name:find('Default__BpInputSettingsLibrary',1,true) then return {GetInputMode=function() return pc.mode end} end
-    return {GetNameByValue=function(_,value) return value end}
+    if name:find('Default__BpInputSettingsLibrary',1,true) then return game.stub('/Script/PropWitchHuntModule.BpInputSettingsLibrary',{GetInputMode=function() return pc.mode end}) end
+    return game.stub('/Script/CoreUObject.Enum',{GetNameByValue=function(_,value) return value end})
 end
 function original:GetOwningPlayer() return pc end
 function R.find_all() return {pc} end
 function pc:IsLocalController() return true end
+game.stub(PLAYER,pc)
 local current,serial
 serial=10
 function session.gi.MenuUIManager:ShowMessageDialog(title,text)
     serial=serial+1; current=widget(serial)
     library:SetInputMode_UIOnlyEx(pc,current,0,false); pc.bShowMouseCursor=true
 end
-session.gi.IngameUIManager={TopMostFocusedWidget=original,ShowQuestionDialog=function(_,...)
+game.stub('/Game/Blueprints/UserInterface/B_MenuUIManager.B_MenuUIManager_C',session.gi.MenuUIManager)
+session.gi.IngameUIManager=game.stub('/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C',{TopMostFocusedWidget=original,ShowQuestionDialog=function(_,...)
     assert(select('#',...)==7,'ShowQuestionDialog takes six inputs and its out parameter (NATIVE.md)')
     session.gi.MenuUIManager:ShowMessageDialog()
     -- Native OpenScreen adds the dialog hidden; the caller makes it visible.
     current.visibility=2;function current:SetVisibility(v) self.visibility=v end
     select(7,...).QuestionDialog=current
-end}
+end})
 FText=function(t) return t end
 local U={}
 dofile('candidate/runtime-source/UIKit/dialogs.lua')(R,{session=function() return {is_creative=true} end},U,I)

@@ -1,45 +1,43 @@
--- Every mod's rules (C.rules) where they belong, under the mod's name: on the game's Match page
--- (General, Hunters, Witches), on an ability's or a power-up's page, or on the mod's own rules tab.
--- They show the rules the screens show (C.rules.shown) and can be changed while C.rules.editable();
--- in a vanilla session they are hidden (mods' rules do not apply there).
---   U.rule_rows(parent, pkg, keys)  the rows of some rules of a mod, for a screen of its own (rows
+-- Every mod's rules where they belong, under the mod's name: on the game's Match page (General,
+-- Hunters, Witches), on an ability's or a power-up's page, or on the mod's own rules tab (tabs.lua).
+-- They show the rules the screens show (K.shown) and can be changed while K.editable(); in a vanilla
+-- session they are hidden (mods' rules do not apply there).
+--   K.rows(parent, pkg, keys)       the rows of some rules of a mod, for a screen of its own (rows
 --                                   of that screen's kind); returns its controls and a repaint function
---   U.match_column(w, after)        the Custom Match screen's second column (w: the screen), beside
+--   K.match_column(w, after)        the Custom Match screen's second column (w: the screen), beside
 --                                   the rows below its widget named after (default Slider_WitchLives)
---   U.match_rows(pkg, keys, selected, after)  a mod's rules in such a column, shown while
+--   K.match_rows(pkg, keys, selected, after)  a mod's rules in such a column, shown while
 --                                   selected(options) holds for the options the screen edits
-return function(R, C, U, I)
+return function(R, C, U, I, B)
     local RULEUI = '/Game/UserInterface/Play/GameRules/'
-    -- The mods' rule tabs can be changed when the rules can (the host, or a guest's own rules).
-    U.rules_view(function() return C.rules.editable() end)
     local TABS = RULEUI .. 'WB_GameRulesTabs.WB_GameRulesTabs_C'
 
     local function row(parent, pkg, spec)
-        local function change(value) C.rules.set(pkg, spec.key, value) end
+        local function change(value) B.set(pkg, spec.key, value) end
         if spec.kind == 'bool' then
             return U.checkbox(parent, {label = spec.label, tooltip = spec.help,
-                value = C.rules.shown(pkg, spec.key), default = spec.initial, on_change = change})
+                value = B.shown(pkg, spec.key), default = spec.initial, on_change = change})
         elseif spec.kind == 'number' then
             return U.slider(parent, {label = spec.label, tooltip = spec.help, min = spec.sliderMin or spec.min,
                 max = spec.sliderMax or spec.max, step = spec.step, kind = spec.integer and 'int' or nil,
                 input_min = spec.min or -math.huge, input_max = spec.max or math.huge, infinite = spec.infinite,
-                default = spec.initial, value = C.rules.shown(pkg, spec.key), on_commit = change})
+                default = spec.initial, value = B.shown(pkg, spec.key), on_commit = change})
         end
     end
     -- Rows of a mod's rules; paint() shows the current values and whether they can be changed.
-    function U.rule_rows(parent, pkg, keys)
+    function B.rows(parent, pkg, keys)
         local controls, setters = {}, {}
         local wanted = {}
         for _, key in ipairs(keys) do wanted[key] = true end
-        for _, spec in ipairs(C.rules.specs(pkg)) do
+        for _, spec in ipairs(B.specs(pkg)) do
             if wanted[spec.key] then
                 local widget, set = row(parent, pkg, spec)
                 if widget then controls[#controls + 1] = widget; setters[spec.key] = set end
             end
         end
         local function paint()
-            for key, set in pairs(setters) do set(C.rules.shown(pkg, key)) end
-            for _, widget in ipairs(controls) do if R.valid(widget) then widget:SetIsEnabled(C.rules.editable()) end end
+            for key, set in pairs(setters) do set(B.shown(pkg, key)) end
+            for _, widget in ipairs(controls) do if R.valid(widget) then widget:SetIsEnabled(B.editable()) end end
         end
         return controls, paint
     end
@@ -47,9 +45,9 @@ return function(R, C, U, I)
     -- The rules of every mod for a place, in the order the mods declared them.
     local function rulesAt(place)
         local out = {}
-        for _, pkg in ipairs(C.rules.packages()) do
+        for _, pkg in ipairs(B.packages()) do
             local keys = {}
-            for _, spec in ipairs(C.rules.specs(pkg)) do if spec.page == place then keys[#keys + 1] = spec.key end end
+            for _, spec in ipairs(B.specs(pkg)) do if spec.page == place then keys[#keys + 1] = spec.key end end
             if #keys > 0 then out[#out + 1] = {pkg = pkg, keys = keys} end
         end
         return out
@@ -105,17 +103,17 @@ return function(R, C, U, I)
                     heading:SetFont(font)
                 end
                 b.widgets[#b.widgets + 1] = holder ~= list and holder or heading
-                local controls, paint = U.rule_rows(list, group.pkg, group.keys)
+                local controls, paint = B.rows(list, group.pkg, group.keys)
                 for _, w in ipairs(controls) do b.widgets[#b.widgets + 1] = w end
                 b.paints[#b.paints + 1] = paint
             end
         end
         -- (live 11-20 a guest's skill page had none of the mods' rows: which rows a page got, and the mode)
-        C.state('UIKit', 'Rules page ' .. tostring(where), C.session().mode == 'vanilla' and 'mods\' rules hidden - a vanilla session'
+        C.state('RulesKit', 'Rules page ' .. tostring(where), C.session().mode == 'vanilla' and 'mods\' rules hidden - a vanilla session'
             or ('mods with rules here: %d'):format(#rulesAt(where)))
         show(b)
     end
-    C.rules.on_change(function()
+    B.on_change(function()
         for _, b in pairs(built) do if b.widgets[1] and R.valid(b.widgets[1]) then show(b) end end
     end)
     -- (the section titles are in the page's tree but no variables of it: found by name in the tree, as
@@ -145,8 +143,8 @@ return function(R, C, U, I)
     -- The game's reset buttons reset the mods' rules too: Reset all every rule, a skill's or a power-up's
     -- page its own (not on a vanilla server: the mods' rules do not apply there).
     local function reset(page)
-        if C.session().mode ~= 'vanilla' then R.log('UIKit', 'Reset rules: %s', page or 'all'); C.rules.reset(page)
-        else R.log('UIKit', 'Reset rules of the mods skipped: a vanilla session') end
+        if C.session().mode ~= 'vanilla' then R.log('RulesKit', 'Reset rules: %s', page or 'all'); B.reset(page)
+        else R.log('RulesKit', 'Reset rules of the mods skipped: a vanilla session') end
     end
     R.post(TABS .. ':ResetAllToDefault', function() reset(nil) end)
     R.post(RULEUI .. 'SkillRules/WB_SkillRules.WB_SkillRules_C:BndEvt__WB_SkillRules_Button_Reset_K2Node_ComponentBoundEvent_1_Clicked__DelegateSignature',
@@ -154,12 +152,12 @@ return function(R, C, U, I)
     R.post(RULEUI .. 'PowerupRules/WB_PowerupConfigure.WB_PowerupConfigure_C:BndEvt__WB_ModConfigure_Button_Reset_K2Node_ComponentBoundEvent_1_Clicked__DelegateSignature',
         function(w) reset('powerup:' .. tostring(w.CurrentPowerupType)) end)
     -- A mod with rules for its own tab gets one, named after it.
-    C.rules.on_declare(function(pkg, specs)
+    B.on_declare(function(pkg, specs)
         local keys = {}
         for _, spec in ipairs(specs) do if spec.page == 'tab' then keys[#keys + 1] = spec.key end end
         if #keys == 0 then return end
-        U.rules_tab(TABS, function(parent, scroll)
-            local controls, paint = U.rule_rows(parent, pkg, keys)
+        B.tab(function(parent, scroll)
+            local controls, paint = B.rows(parent, pkg, keys)
             U.navigate(controls, scroll)
             return paint
         end, {label = R.mod_name(pkg)})
@@ -170,7 +168,7 @@ return function(R, C, U, I)
     -- takes no clicks: the rows of the mode chosen do.
     local CUSTOM = '/Game/UserInterface/Play/WB_Custommatch.WB_Custommatch_C:'
     local columns = {}
-    function U.match_column(w, after)
+    function B.match_column(w, after)
         after = after or 'Slider_WitchLives'
         local id = w:GetAddress() .. after
         if columns[id] and R.valid(columns[id]) then return columns[id] end
@@ -187,19 +185,19 @@ return function(R, C, U, I)
         columns[id] = column
         return column
     end
-    function U.match_rows(pkg, keys, selected, after)
+    function B.match_rows(pkg, keys, selected, after)
         local views = {}
         local function show(w)
             local id = w:GetAddress()
             local view = views[id]
             if not (view and R.valid(view.box)) then
-                local box = I.native(U.match_column(w, after), 'VerticalBox')
-                local controls, paint = U.rule_rows(box, pkg, keys)
+                local box = I.native(B.match_column(w, after), 'VerticalBox')
+                local controls, paint = B.rows(box, pkg, keys)
                 U.navigate(controls)
                 view = {box = box, paint = paint}; views[id] = view
             end
             local on = selected(w.NextMatchOptions)
-            C.state('UIKit', 'Custom Match rules of ' .. tostring(pkg), on and 'shown' or 'hidden - another mode is chosen')
+            C.state('RulesKit', 'Custom Match rules of ' .. tostring(pkg), on and 'shown' or 'hidden - another mode is chosen')
             view.box:SetVisibility(on and 0 or 1)
             if on then view.paint() end
         end

@@ -1,6 +1,9 @@
 local J=dofile('candidate/runtime-source/WitchItRuntime/Scripts/json.lua')
+local game=dofile('review-tests/reflection/game.lua')
+local GAMEINSTANCE='/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C'
+local classObject=function(name) return game.stub('/Script/CoreUObject.Class',{GetFName=function() return {ToString=function() return name end} end}) end
 local hooks,events,watch,requests,settings,timers={},{},{},{},{},{}
-local R={package_ids={'Core','UIKit','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus','PrivateCosmetics'},log=function() end,json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua')}
+local R={loaded=setmetatable({},{__index=function() return true end}),package_ids={'Core','UIKit','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus','PrivateCosmetics'},log=function() end,json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua')}
 local V=dofile('candidate/runtime-source/WitchItRuntime/Scripts/values.lua');R.values,R.text=V.values,V.text
 function R.settings(pkg,defaults) if not settings[pkg] then settings[pkg]=defaults end;return settings[pkg] end
 function R.valid(o) return o and o.valid~=false and o or nil end
@@ -9,7 +12,7 @@ function R.observe(path,fn) hooks['pre'..path]=fn end
 function R.post(path,fn) hooks['post'..path]=fn end
 function R.on(event,fn) events[event]=fn end
 function R.after(ms,fn) local t={ms=ms,fn=fn};timers[#timers+1]=t;return function() t.cancelled=true end end
-R.manifests={Core={name='Core',sync=true},UIKit={name='UIKit'},FillAPotPlus={name='Fill a Pot+',sync=true},
+R.manifests={Core={name='Core',sync=true,tags={'technical'}},UIKit={name='UIKit',tags={'technical'}},FillAPotPlus={name='Fill a Pot+',sync=true},
  MatchRulesPlusPlus={name='Match Rules ++',sync=true},BaseWorldPlus={name='World edits',sync=true},
  PrivateCosmetics={name='Private Cosmetics',private=true}}
 function R.owner() return R.test_owner end
@@ -19,17 +22,17 @@ function FText(s) return s end
 function WitchItNativeUpdater() end
 function WitchItNativeUpdateFile() return true end
 local mode='B_HideAndSeekGameMode_C'
-local options={GameMode={GetFName=function() return {ToString=function() return mode end} end}}
-local gi={NextMatchOptions=options,UsedMatchOptions=options}
+local options={GameMode=game.stub('/Script/CoreUObject.Class',{GetFName=function() return {ToString=function() return mode end} end})}
+local gi=game.stub(GAMEINSTANCE,{NextMatchOptions=options,UsedMatchOptions=options})
 local kicks=0
+local statics=game.stub('/Script/Engine.GameplayStatics',{GetGameInstance=function() return gi end})
+local version=game.stub('/Script/PropWitchHuntModule.ProjectVersionBlueprint',{KickPlayer=function() kicks=kicks+1 end})
 function StaticFindObject(path)
- if path:find('GameplayStatics',1,true) then return {GetGameInstance=function() return gi end} end
- return {KickPlayer=function() kicks=kicks+1 end}
+ if path:find('GameplayStatics',1,true) then return statics end
+ return version
 end
 local policy
--- The hosted maps need Fill a Pot+ and Editor tweaks data.
-local C={net={},level=function() return 'test' end,catalog={session_needs=function() return {['monroth.fap']=true,['monroth.bwp']=true} end},
- map={chosen=function() end,spec=function(id) return ({['monroth.fap']={package='FillAPotPlus'},['monroth.bwp']={package='BaseWorldPlus'}})[id] end}}
+local C={net={},level=function() return 'test' end,modes={chosen=function() end,ids=function() return {} end}}
 dofile('candidate/runtime-source/Core/game.lua')(R,C)
 -- Plus is a choice made on a MatchOptions object, never a saved preference.
 function C.net.publish(topic,value) end
@@ -37,7 +40,9 @@ function C.net.watch(topic,fn) watch[topic]=fn end
 function C.net.on_request(topic,fn) requests[topic]=fn end
 local sent=0
 function C.net.request(topic,value) assert(topic=='core.inventory' and value.core);sent=sent+1 end
-function C.session() return {role='host',gm={},gs={SendChatMessageMulticast=function() end}} end
+local gm=game.stub('/Game/Blueprints/Core/B_GameMode.B_GameMode_C',{})
+local gs=game.stub('/Game/Blueprints/Core/B_GameState.B_GameState_C',{SendChatMessageMulticast=function() end})
+function C.session() return {role='host',gm=gm,gs=gs} end
 local replays=0
 local T={request=function(_,topic,value) C.net.request(topic,value) end,add=function() end,remove=function() end,replay=function() replays=replays+1 end,send=function() end}
 local M;M=dofile('candidate/runtime-source/Core/mods.lua')(R,C,T,function() policy=M.vanilla_session() end)
@@ -46,6 +51,8 @@ R.test_owner='MatchRulesPlusPlus';M.require(function() return true end)
 -- (Fill a Pot+ is Fill a Pot on a server that is not vanilla)
 R.test_owner='FillAPotPlus';M.require(function(o) return o.GameMode:GetFName():ToString()=='B_ObjectiveGameMode_C' and not M.vanilla(o) end)
 R.test_owner='BaseWorldPlus';M.require(function(o) return o.GameMode:GetFName():ToString()=='B_CreativeGameMode_C' end)
+-- (MapKit: the hosted maps hold Fill a Pot+ and World edits data - the mods it names must match)
+R.test_owner='MapKit';M.require(function() return {FillAPotPlus=true,BaseWorldPlus=true} end)
 local function map()
  local m={values={SessionName={Data={AsString='Server'},ID=5}},writes=0}
  function m:Contains(k) return self.values[k]~=nil end
@@ -60,9 +67,11 @@ local create=hooks['pre'..SESSION..'OnlineSessionSubsystemCreateSession:CreateSe
 local update=hooks['pre'..SESSION..'OnlineSessionSubsystemUpdateSession:UpdateSession']
 local entries=map();local output={Settings=entries}
 create({},gi,{},'name',output)
-assert(policy and entries.writes==0,'Checked vanilla leaves advertisements untouched')
+-- (user 29.11: a host with mods says so in its name, a Vanilla server too - and nothing else of it changes)
+assert(policy and entries.writes==1 and entries.values.SessionName.Data.AsString=='[M] Server' and entries.values.SessionName.ID==5,
+ 'Checked vanilla only marks the name of a host with mods')
 settings.Core.VanillaServer=false;assert(policy)
-update({},gi,'name',output);assert(policy and entries.writes==0,'Checkbox changes wait for rehosting')
+update({},gi,'name',output);assert(policy and entries.writes==1,'Checkbox changes wait for rehosting; the name is marked once')
 create({},gi,{},'name',output)
 local fixed=M.identity
 for _,id in ipairs({'fillapotplus','matchrulesplusplus','baseworldplus'}) do assert(fixed.required[id]==fixed.packages[id]) end
@@ -74,16 +83,16 @@ assert(J.encode(fixed)==entries.values.WitchItModpack.Data.AsString,'Updates ret
 gi.UsedMatchOptions=options
 settings.Core.VanillaServer=true
 mode='B_ObjectiveGameMode_C';create({},gi,{},'name',output)
-assert(policy and not entries.values.WitchItModpack and entries.values.SessionName.Data.AsString=='Server','Fill a Pot on a vanilla server is the game\'s own')
+assert(policy and not entries.values.WitchItModpack and entries.values.SessionName.Data.AsString=='[M] Server','Fill a Pot on a vanilla server is the game\'s own')
 settings.Core.VanillaServer=false
 mode='B_ObjectiveGameMode_C';create({},gi,{},'name',output)
 assert(not policy and M.identity.required.fillapotplus,'Fill a Pot on a server that is not vanilla is Fill a Pot+')
 mode='B_HideAndSeekGameMode_C';events.world_end();update({},gi,'name',output)
 assert(not policy and M.identity.required.fillapotplus,'Travel and mode changes keep the session policy')
-local pc={PlayerState={},NetConnection={CurrentNetSpeed=20000,Driver={MaxClientRate=100000,MaxInternetClientRate=100000}}}
+local pc={PlayerState=game.stub('/Game/Blueprints/Player/B_PlayerState.B_PlayerState_C',{}),NetConnection=game.stub('/Script/Engine.NetConnection',{CurrentNetSpeed=20000,Driver=game.stub('/Script/Engine.NetDriver',{MaxClientRate=100000,MaxInternetClientRate=100000})})}
 function pc:GetAddress() return 7 end
 function pc:IsLocalPlayerController() return false end
-function pc:GetWorld() return {IsValid=function() return true end,GetFullName=function() return 'World /Game/Maps/Test.Test' end} end
+function pc:GetWorld() return game.stub('/Script/Engine.World',{IsValid=function() return true end,GetFullName=function() return 'World /Game/Maps/Test.Test' end}) end
 function pc:HasAuthority() return true end
 function pc:IsA(class)
  assert(class=='/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C')
@@ -93,6 +102,7 @@ function pc:ClientSetWasKicked() end
 function pc.PlayerState:GetOwner() return pc end
 function pc.PlayerState:GetPlayerName() return 'Guest' end
 function pc.NetConnection:GetAddress() return 9 end
+game.stub('/Game/Blueprints/Player/B_PlayerController.B_PlayerController_C',pc)
 events.player_joined(pc.PlayerState)
 assert(replays==0,'Login does not subscribe a controller to world snapshots')
 hooks['post/Script/Engine.PlayerController:ServerNotifyLoadedWorld'](pc,'/Game/Maps/Test')
@@ -132,7 +142,7 @@ assert(not J.encode(unlockOnly.identity):find('PrivateCosmetics',1,true),'Privat
 
 -- Creative's dialog assigns CreativeMatchOptions to UsedMatchOptions before HostGame.
 -- NextMatchOptions can still name an unrelated Custom Match mode.
-local creative={GameMode={GetFName=function() return {ToString=function() return 'B_CreativeGameMode_C' end} end}}
+local creative={GameMode=classObject('B_CreativeGameMode_C')}
 assert(settings.Core.CreativeVanillaServer==false and settings.Core.VanillaServer==true,'Separate fresh defaults')
 mode='B_ObjectiveGameMode_C'
 gi.CreativeMatchOptions=creative;gi.UsedMatchOptions=gi.CreativeMatchOptions
@@ -151,7 +161,7 @@ gi.UsedMatchOptions=creative
 create({},gi,{},'name',creative_out)
 assert(policy and next(M.identity.required)==nil and not creative_out.Settings.values.WitchItModpack,
  'Checked Creative stays vanilla even with stale Plus selection and unchecked Custom Match')
-assert(creative_out.Settings.values.SessionName.Data.AsString=='Server')
+assert(creative_out.Settings.values.SessionName.Data.AsString=='[M] Server')
 settings.Core.VanillaServer=true
 gi.NextMatchOptions=creative;gi.UsedMatchOptions=options;mode='B_HideAndSeekGameMode_C'
 create({},gi,{},'name',creative_out)
@@ -164,28 +174,29 @@ gi.NextMatchOptions=options;gi.UsedMatchOptions=options
 -- Exercise actual inventory selection without changing installed files.
 local open=io.open
 local load=dofile
-local excluded,disabled={},{}
+local excluded={}
 io.open=function(path,...) if excluded[path:match('/([^/]+)/manifest.lua$')] then return nil end;return open(path,...) end
-dofile=function(path)
- local value=load(path);if disabled[path:match('/([^/]+)/manifest.lua$')] then value.enabled=false end;return value
-end
 settings.Core.VanillaServer=false
-for _,id in ipairs({'FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus'}) do disabled[id]=true end
-for _,case in ipairs({{}, {BaseWorldPlus=true}, {FillAPotPlus=true,MatchRulesPlusPlus=true,BaseWorldPlus=true}}) do
+for _,case in ipairs({{FillAPotPlus=true,MatchRulesPlusPlus=true,BaseWorldPlus=true}}) do
  excluded=case
+ -- (absent: not loaded either - the name says mods only for a mod the game runs)
+ local kept={};for id in pairs(case) do kept[id]=R.manifests[id];R.manifests[id]=nil end
  local bare;bare=load('candidate/runtime-source/Core/mods.lua')(R,C,T,function() policy=bare.vanilla_session() end)
  for _,selected in ipairs({options,creative}) do
   gi.UsedMatchOptions=selected;settings.Core.CreativeVanillaServer=false
   local out={Settings=map()};hooks['pre'..SESSION..'OnlineSessionSubsystemCreateSession:CreateSession']({},gi,{},'name',out)
-  assert(policy and next(bare.identity.required)==nil and out.Settings.writes==0,'Disabled or absent gameplay packages leave unchecked hosting vanilla')
+  -- (Private Cosmetics still runs here: the name says mods, nothing else is advertised)
+  assert(policy and next(bare.identity.required)==nil and out.Settings.writes==1 and out.Settings.values.SessionName.Data.AsString=='[M] Server'
+   and not out.Settings.values.WitchItModpack,'Absent gameplay packages leave unchecked hosting vanilla')
  end
+ for id,m in pairs(kept) do R.manifests[id]=m end
 end
 gi.UsedMatchOptions=options
-excluded={BaseWorldPlus=true};disabled={FillAPotPlus=true}
+excluded={BaseWorldPlus=true,FillAPotPlus=true}
 local partial;partial=load('candidate/runtime-source/Core/mods.lua')(R,C,T,function() policy=partial.vanilla_session() end)
 -- Only the loaded mods say when they are needed: here Match Rules ++.
 R.test_owner='MatchRulesPlusPlus';partial.require(function() return true end)
 local out={Settings=map()};hooks['pre'..SESSION..'OnlineSessionSubsystemCreateSession:CreateSession']({},gi,{},'name',out)
-assert(not policy and J.encode(partial.identity.required)==J.encode({matchrulesplusplus='0.6.0'}),'Only installed and enabled public gameplay packages are required')
+assert(not policy and J.encode(partial.identity.required)==J.encode({matchrulesplusplus='0.6.0'}),'Only installed public gameplay packages that say so are required')
 io.open=open;dofile=load
 print('Core fixed session policy, advertisements, inventory and compatibility checks passed')

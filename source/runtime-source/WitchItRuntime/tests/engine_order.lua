@@ -1,4 +1,7 @@
 local scripts='candidate/runtime-source/WitchItRuntime/Scripts/'
+local game=dofile('review-tests/reflection/game.lua')
+local CLASS,FUNCTION,WORLD='/Script/CoreUObject.Class','/Script/CoreUObject.Function','/Script/Engine.World'
+local CONTROLLER,ACTOR='/Script/Engine.PlayerController','/Script/Engine.Actor'
 local callbacks,notifies,queue,intercepts={},{},{},{}
 local objects={}
 local valid={IsValid=function() return true end}
@@ -12,11 +15,13 @@ local function param(value)
  return u
 end
 function StaticFindObject(path) return objects[path] or {IsValid=function() return false end} end
-objects['/Script/Engine.Default__KismetSystemLibrary']=object({GetProjectSavedDirectory=function() return '/tmp/wir-rewrite-engine-order' end})
-objects['/Script/Engine.Default__GameplayStatics']=object({GetGameState=function() return object({GetClass=function() return {GetFName=function() return {ToString=function() return 'B_CreativeGameState_C' end} end} end,IsPlayTestMode=true}) end,
- GetGameMode=function() return object() end})
+objects['/Script/Engine.Default__KismetSystemLibrary']=game.stub('/Script/Engine.KismetSystemLibrary',object({GetProjectSavedDirectory=function() return '/tmp/wir-rewrite-engine-order' end}))
+objects['/Script/Engine.Default__GameplayStatics']=game.stub('/Script/Engine.GameplayStatics',object({GetGameState=function() return game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativeGameState.B_CreativeGameState_C',object({GetClass=function() return game.stub(CLASS,{GetFName=function() return {ToString=function() return 'B_CreativeGameState_C' end} end}) end,IsPlayTestMode=true})) end,
+ GetGameMode=function() return game.stub('/Game/Blueprints/Core/B_GameMode.B_GameMode_C',object()) end}))
+local observes={}
 function WitchItNativePrimitives() return function(op,...)
  if op=='intercept' then local path,fn=...;intercepts[path]=fn
+ elseif op=='observe' then local path,fn=...;observes[path]=fn
  elseif op=='input' then callbacks.input=...
  elseif op=='source_actors' then
   local world,count,row=...;local args=table.pack(row(1))
@@ -27,7 +32,11 @@ function WitchItNativePrimitives() return function(op,...)
 end end
 local saved,loaded
 function WitchItNativeProducerAttach(save,load) saved,loaded=save,load;return true end
-function WitchItNativeFunctionSchema() return {count=2,['out:2']=true,return_name='ReturnValue'} end
+-- (functions with results: every one but the test classes' Construct, Early, Late and Counted)
+local plain={Construct=true,Early=true,Late=true}
+function WitchItNativeFunctionSchema(_,name) if plain[name] then return {count=0} end
+ if name=='KeyEvent' then return {count=1,['out:1']=false} end   -- (an input event: its Key a const reference, no output)
+ return {count=2,['out:2']=true,return_name='ReturnValue'} end
 function RegisterHook(path,pre,post) callbacks[path]={pre=pre,post=post} end
 function NotifyOnNewObject(path,fn) notifies[path]=fn end
 function ExecuteInGameThreadAfterFrames(_,fn) queue[#queue+1]=fn;return #queue end
@@ -44,14 +53,14 @@ R.on('failure',function(why) announced[#announced+1]=why end)
 -- Ready additionally calls StartGame; only OnMatchStartedMulti covers both,
 -- including the second half and each client's reliable multicast receipt.
 local objective='/Game/Blueprints/Gamemodes/ObjectiveMode/B_ObjectiveGameState.B_ObjectiveGameState_C'
-objects[objective]=object({GetCDO=function(self) return self end})
-objects[objective..':OnMatchStartedMulti']=object({GetFunctionFlags=function() return 0 end})
+objects[objective]=game.stub(CLASS,object({GetCDO=function(self) return self end}))
+objects[objective..':OnMatchStartedMulti']=game.stub(FUNCTION,object({GetFunctionFlags=function() return 0 end}))
 assert(notifies[objective]()==true,'a class whose hooks are in ends its new-object notification')
 local starts={}
 R.on('match_start',function(gs) starts[#starts+1]='match:'..gs.half end)
 R.on('round_start',function(gs) starts[#starts+1]='round:'..gs.half end)
 for _,half in ipairs({'countdown-host-1','countdown-client-1','ready-host-2','ready-client-2'}) do
- callbacks[objective..':OnMatchStartedMulti'].pre(param(object({half=half})))
+ callbacks[objective..':OnMatchStartedMulti'].pre(param(game.stub('/Game/Blueprints/Gamemodes/ObjectiveMode/B_ObjectiveGameState.B_ObjectiveGameState_C',object({half=half}))))
  assert(starts[#starts-1]=='match:'..half and starts[#starts]=='round:'..half)
 end
 assert(#starts==8 and not callbacks[objective..':OnGameStartedMulti'],
@@ -105,7 +114,25 @@ for _,name in ipairs({'Early','Late'}) do
  if name=='Late' then R.post(path,function() end) end
  check_intercept_error(path)
 end
-local world=object()
+-- One hook kind: R.pre on a Blueprint function with results is observed (it runs, it cannot be skipped).
+do
+ local path='/Game/Test.Click_C:Results'
+ objects[path]=object({GetFunctionFlags=function() return 0 end})
+ local ran=0
+ R.pre(path,function() ran=ran+1;return true end)
+ assert(not intercepts[path] and observes[path],'a function with results is observed, not intercepted')
+ assert(not observes[path](object()) and ran==1,'an observed call runs and is never skipped')
+end
+-- An input event's Key is a const reference - an input, not a result (the schema says false): a PRE skips it
+-- (live VM2 11-22, TODO 237: a table of falses made it "a call with results", a rebound key was held back and ran).
+do
+ local path='/Game/Test.Click_C:KeyEvent'
+ objects[path]=object({GetFunctionFlags=function() return 0 end})
+ R.pre(path,function() return true end)
+ assert(intercepts[path] and not observes[path],'an input event with a const reference is intercepted')
+ assert(intercepts[path](object(),{KeyName='Tab'})==true,'its PRE skips it')
+end
+local world=game.stub(WORLD,object())
 callbacks.LoadMapPost(nil,param(world))
 local fired=0
 R.after(1,function() fired=fired+1 end)
@@ -121,12 +148,13 @@ local api=load("return function(R) return R.owner('UIKit') end",'@G:/Mods/WitchI
 local alpha=load("return function(R,api) return R.owner(),api(R),R.mod_name(R.owner()) end",'@G:/Mods/WitchItRuntime/Scripts/../../Alpha/package.lua')()
 local own,asked,name=alpha(R,api)
 assert(own=='Alpha' and asked=='Alpha' and name=='Alpha mod','a call names its mod; an API names the mod that called it')
-assert(not pcall(R.owner),'a call no mod made has no owner')
+assert(R.owner()==nil,'a call no mod made has no owner')
 R.manifests.tests={name='Test'} -- (this file's folder stands for a mod)
-R.key('test.action','Ctrl+K',function() hits=hits+1 end,{label='Test action'})
-local controller=object({IsA=function() return true end,IsLocalPlayerController=function() return true end,GetWorld=function() return world end})
+R.key_where(function() return {'match'} end,function() end)   -- (UIKit's, from Core's session)
+R.key('test.action','Ctrl+K',function() hits=hits+1 end,{label='Test action',places={'match'}})
+local controller=game.stub(CONTROLLER,object({IsA=function() return true end,IsLocalPlayerController=function() return true end,GetWorld=function() return world end}))
 callbacks.BeginPlayPost(param(controller))
-callbacks.LoadMapPost(nil,param(object({address=world:GetAddress()})))
+callbacks.LoadMapPost(nil,param(game.stub(WORLD,object({address=world:GetAddress()}))))
 callbacks.input(75,2);assert(hits==1,'LoadMap completion through a fresh world wrapper must retain its local controller')
 local captured
 local stop_capture=R.capture_hotkey(function(code,mask) captured={code,mask} end)
@@ -135,9 +163,9 @@ stop_capture()
 local keys=R.settings('WitchItRuntime',{})
 assert(R.set_hotkey('test.action','Disabled'));callbacks.input(75,2);assert(hits==1)
 assert(R.set_hotkey('test.action',R.hotkeys()[1].default));callbacks.input(75,2);assert(hits==2)
-assert(not pcall(R.key,'test.bad','F5',function() end,{label='x'}),'a mod shortcut cannot take F5')
+assert(not pcall(R.key,'test.bad','F5',function() end,{label='x',places={'match'}}),'a mod shortcut cannot take F5')
 -- (the game's own F5 action, made rebindable, keeps its key; a mod shortcut still cannot be moved to it)
-assert(pcall(R.key,'test.f5','F5',function() end,{label='Editor: F5',game=true}),'the game\'s F5 action has F5')
+assert(pcall(R.key,'test.f5','F5',function() end,{label='Editor: F5',game=true,places={'creative'}}),'the game\'s F5 action has F5')
 assert(R.set_hotkey('test.f5','F6') and R.set_hotkey('test.f5','F5'),'and can go back to it')
 assert(not R.set_hotkey('test.action','F5'),'a mod shortcut is refused F5')
 R.native.source_actors({{source='s',class='c',role='r',transform={1,2,3,4,5,6,7,8,9},components={{name='Mesh'}},state='v'}},world,{v={}})
@@ -151,16 +179,16 @@ assert(info.world==world and info.layout_id=='actual.pl' and info.is_playtest==n
 -- Travel EndPlay reaches ordinary actors before GameState, without LoadMap on
 -- seamless travel. Session/UI callbacks can run between those actor callbacks.
 local widget_class='/Game/Test.Widget_C'
-objects[widget_class]=object({IsChildOf=function(_,class) return class==objects['/Script/UMG.UserWidget'] end})
-objects['/Script/Engine.Actor']=object()
-objects['/Script/UMG.UserWidget']=object()
-objects['/Script/UMG.Default__WidgetBlueprintLibrary']=object({GetAllWidgetsOfClass=function(_,w)
+objects[widget_class]=game.stub(CLASS,object({IsChildOf=function(_,class) return class==objects['/Script/UMG.UserWidget'] end}))
+objects['/Script/Engine.Actor']=game.stub(CLASS,object())
+objects['/Script/UMG.UserWidget']=game.stub(CLASS,object())
+objects['/Script/UMG.Default__WidgetBlueprintLibrary']=game.stub('/Script/UMG.WidgetBlueprintLibrary',object({GetAllWidgetsOfClass=function(_,w)
  assert(not w.expired,'Widget queries must never receive the departed world')
-end})
+end}))
 world.GetAddress=function(self) assert(not self.expired,'Native object expired');return self.address end
 local ended=0
 R.on('world_end',function() ended=ended+1;assert(#R.find_all(widget_class)==0) end)
-local ordinary=object({IsA=function() return false end,GetWorld=function() return world end})
+local ordinary=game.stub(ACTOR,object({IsA=function() return false end,GetWorld=function() return world end}))
 callbacks.EndPlayPre(param(ordinary),param(0))
 assert(ended==0,'Destroying an actor does not end its world')
 local travelled=0
@@ -171,13 +199,13 @@ assert(ended==1,'The first transition EndPlay must release the world, before Gam
 world.expired=true
 assert(#R.find_all(widget_class)==0) -- Online session update during teardown.
 callbacks.input(75,2);assert(hits==2,'The departed local controller must also be released')
-local game_state=object({IsA=function() return true end,GetWorld=function() return world end})
+local game_state=game.stub('/Game/Blueprints/Core/B_GameState.B_GameState_C',object({IsA=function() return true end,GetWorld=function() return world end}))
 callbacks.EndPlayPre(param(game_state),param(1))
 assert(ended==1,'Later transition EndPlay must not repeat world_end')
 for _,fn in ipairs(queue) do fn() end
 assert(travelled==10,'Seamless travel cancels world work and retains explicit surviving work')
-local next_world=object()
-callbacks.InitGameStatePost(param(object({GetWorld=function() return next_world end})))
+local next_world=game.stub(WORLD,object())
+callbacks.InitGameStatePost(param(game.stub('/Game/Blueprints/Core/B_GameState.B_GameState_C',object({GetWorld=function() return next_world end}))))
 R.find_all(widget_class)
 callbacks.LoadMapPre()
 assert(ended==2,'LoadMap travel still releases the new world')
@@ -187,18 +215,18 @@ assert(ended==3,'Quit releases the world too')
 -- UI observations run after the cooked UI body. Even a failing local-player
 -- subscriber cannot abort that body; results need no controller observation.
 local uiClass='/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C'
-objects[uiClass]=object({GetCDO=function(self) return self end})
+objects[uiClass]=game.stub(CLASS,object({GetCDO=function(self) return self end}))
 for _,method in ipairs({'Initialize','ShowHUD','ShowTeamSelectionObjective','ShowObjectiveResult'}) do
  local path=uiClass..':'..method
- objects[path]=object({GetFunctionFlags=function() return 0 end})
+ objects[path]=game.stub(FUNCTION,object({GetFunctionFlags=function() return 0 end}))
 end
 notifies[uiClass]()
 for _,method in ipairs({'Initialize','ShowHUD','ShowTeamSelectionObjective','ShowObjectiveResult'}) do
  assert(not intercepts[uiClass..':'..method],'UI observation must not intercept native UI execution')
 end
 assert(not callbacks[uiClass..':ShowObjectiveResult'])
-local uiWorld=object()
-local uiPC=object({IsA=function() return true end,IsLocalPlayerController=function() return true end,GetWorld=function() return uiWorld end})
+local uiWorld=game.stub(WORLD,object())
+local uiPC=game.stub(CONTROLLER,object({IsA=function() return true end,IsLocalPlayerController=function() return true end,GetWorld=function() return uiWorld end}))
 objects['/Script/Engine.Default__GameplayStatics'].GetPlayerController=function() return uiPC end
 local nativeRan=false
 R.on('local_player',function() assert(nativeRan);error('session subscriber reproduction') end)

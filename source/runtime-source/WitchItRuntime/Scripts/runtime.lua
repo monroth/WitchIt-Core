@@ -24,7 +24,8 @@ return function()
     -- Mods ----------------------------------------------------------------------
     -- R.manifests: every installed mod's manifest by id (main.lua). R.owner(...) is the mod whose
     -- code made this call: the nearest caller on the stack in a mod's folder, past the runtime and
-    -- the mods named (an API asks for its caller). R.mod_name(id) is the mod's own name.
+    -- the mods named (an API asks for its caller); nil when no mod past them made it (Core's own call - Core asks
+    -- for its caller too). R.mod_name(id) is the mod's own name.
     R.manifests={}
     local function package_of(source)
         local id
@@ -40,7 +41,6 @@ return function()
             local id=package_of(info.source)
             if id and not skip[id] then return id end
         end
-        error('No mod made this call')
     end
     function R.mod_name(id) local m=R.manifests[id];return m and m.name or id end
     -- A mod's options for the game's Settings > Mods, under the mod's name: build(rows,U) adds its
@@ -53,6 +53,8 @@ return function()
     -- Events --------------------------------------------------------------------
     -- world_begin(world), world_end, local_player(pc), match_start(gs), round_start(gs),
     -- match_end(gs), player_joined(ps), player_left(ps), layout_saved(info), layout_loaded(info),
+    -- layout_cleared(info): Creative's Clear Map emptied the map ({world}; no layout loads, no level begins),
+    -- actor_beginning(actor): any actor about to begin play (its BeginPlay not run yet);
     -- actor_begin(actor): any actor that began play; actor_end(actor, reason): any actor about to end,
     -- still valid (reason: EEndPlayReason, 0 destroyed),
     -- failure(why): the first mod failure of this run.
@@ -108,10 +110,13 @@ return function()
     function R.after(ms,fn,survive) return schedule(ExecuteInGameThreadWithDelay,math.floor(ms+.5),fn,survive) end
 
     -- Hooks ---------------------------------------------------------------------
-    -- R.pre(path,fn) runs before a function; returning true skips the original.
-    -- R.post(path,fn) runs after it; a returned value replaces the result.
-    -- A hook installs once the function's class exists. Blueprint functions get their
-    -- PRE hook from the native intercept, native functions from RegisterHook.
+    -- R.pre(path,fn) runs before a function; returning true skips the original - except a Blueprint function
+    -- with results (out parameters), which runs always (the native part reads and changes its parameters
+    -- before it: R.native.frame). R.post(path,fn) runs after it; a returned value replaces the result.
+    -- A hook installs once the function's class exists. Blueprint functions get their PRE hook from the
+    -- native part (intercept, or observe for one with results: chosen here from the function's schema -
+    -- user 11-21: two hook kinds chosen by memory, and a wrong one silently switched a hook off),
+    -- native functions from RegisterHook.
     local hooks={}
     local function dispatch(h,phase,...)
         local args=table.pack(...)
@@ -124,12 +129,15 @@ return function()
         if not R.valid(args[1]) then return end
         raw[1]=args[1]
         local result
+        local skip=phase=='pre' and not h.observe
         local outer=R.current_hook
         R.current_hook=h.name..(phase=='post' and ' (after)' or '')   -- (the game's call the mods are in: for the log)
         for _,callback in ipairs(h[phase]) do
             local input=callback.raw and raw or args
             local value=R.call(callback.fn,table.unpack(input,1,input.n))
-            if phase=='pre' then result=result or value==true
+            if phase=='pre' then
+                if value==true and not skip and not h.told then h.told=true;R.log('WitchItRuntime','%s runs anyway: a call with results cannot be skipped',h.path) end
+                result=result or skip and value==true
             elseif value~=nil then result=value end
         end
         R.current_hook=outer
@@ -151,8 +159,12 @@ return function()
         local schema=WitchItNativeFunctionSchema(defaults[h.class],h.name)
         h.outputs={}
         h.returns=schema.return_name~=nil
-        for i=1,schema.count do h.outputs[i]=schema['out:'..i] end
+        -- (only real outputs: the schema writes out=false for EVERY input parameter; a table of those falses made any
+        -- function with an input "one with results" that a PRE could never skip - since 21.11 0c0b6c10, found live VM2
+        -- 11-22 when a rebound Creative key was held back in the log and still ran, TODO 237/290)
+        for i=1,schema.count do if schema['out:'..i] then h.outputs[i]=true end end
         h.native=fn:GetFunctionFlags() & 0x400~=0
+        h.observe=not h.native and (h.returns or next(h.outputs)~=nil)
         if h.native then
             RegisterHook(h.path,function(...) dispatch(h,'pre',...) end,function(...) return dispatch(h,'post',...) end)
         else
@@ -208,13 +220,6 @@ return function()
     -- Raw PRE inputs keep the parameter wrappers so a callback can rewrite them.
     -- Context is still unwrapped; ordinary callbacks retain their value arguments.
     function R.pre(path,fn,raw) hook(path,'pre',fn,raw) end
-    -- R.observe(path,fn): fn before a Blueprint function that has results (out parameters), which
-    -- R.pre leaves alone: it reads and changes the call's parameters (R.native.frame) and cannot
-    -- stop the call. Declared before its hooks install.
-    function R.observe(path,fn)
-        hook(path,'pre',fn)
-        hooks[path].observe=true
-    end
 
     -- Objects of the current world ----------------------------------------------
     local world,pc,worldAddress,pcAddress
@@ -259,6 +264,7 @@ return function()
     local root=saved:gsub('[/\\]+$','')..'/WitchItRuntime/'
     R.saved_root=root
     R.native=dofile(dir..'native.lua')(R)
+    local level_loading=dofile(dir..'assets.lua')(R)
     R.native.file_read=storage.read
     R.native.file_write=storage.write
     R.native.file_list=storage.list
@@ -320,8 +326,10 @@ return function()
             local_player(actor)
         end
     end
-    RegisterLoadMapPreHook(end_world)
+    -- (a level loads from the game's LoadMap until it returns: no asset is asked for meanwhile - assets.lua)
+    RegisterLoadMapPreHook(function() level_loading(true);end_world() end)
     RegisterLoadMapPostHook(function(_,w)
+        level_loading(false)
         w=R.valid(w)
         if w then begin_world(w) end
     end)
@@ -329,6 +337,7 @@ return function()
         context=R.valid(context)
         if context then begin_world(context:GetWorld()) end
     end)
+    RegisterBeginPlayPreHook(function(actor) emit('actor_beginning',unwrap(actor)) end)
     RegisterBeginPlayPostHook(function(actor)
         actor=unwrap(actor)
         observe_pc(actor)
@@ -372,11 +381,8 @@ return function()
     end
 
     -- Layout save and load --------------------------------------------------------
-    local function layout_info(id)
-        -- (Creative and its playtest are Core's session's to say: audit 11-20, decided here too. 'host': this machine has the
-        -- world's game mode, so it runs the world - Core's C.owns, but the runtime loads before Core and cannot ask it)
-        return {world=world,layout_id=id,host=world~=nil and R.valid(gameplay:GetGameMode(world))~=nil}
-    end
+    -- (which side this machine is - Core's C.owns - is not the runtime's to say: review 11-22, it was a second role source)
+    local function layout_info(id) return {world=world,layout_id=id} end
     R.native.save_load(function(phase,autosave,name,target,success)
         if phase=='complete' and success then
             local info=layout_info(target)
@@ -389,6 +395,11 @@ return function()
             info.name,info.map_name=name,world
             emit('layout_loaded',info)
         end
+    end)
+    -- Clear Map (the Creative menu's, and Save Layout's "then clear") is the game mode's NewLayout: it removes every
+    -- placed object and the layout's name, and loads nothing (TODO 324: what was kept for the map stayed the last one's).
+    R.post('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativeGameMode.B_CreativeGameMode_C:NewLayout',function()
+        emit('layout_cleared',{world=world})
     end)
 
     -- A runtime loaded into a running world finds its local controller once.

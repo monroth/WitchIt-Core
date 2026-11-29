@@ -1,6 +1,5 @@
 -- The mouse and the camera in the level: traces into it, the point in the middle of the screen, and
--- the clicks in the level an editor claims (K.claimWorld). Also the blank host widget the screen
--- helpers draw on.
+-- the clicks in the level an editor claims (K.claimWorld). Also the hint line at the top of the screen.
 return function(R, C, K)
     local valid, M = K.valid, K.M
     local libs = {}
@@ -23,24 +22,13 @@ return function(R, C, K)
         if not valid(c) then return nil end
         return R.valid(StaticConstructObject(c, outer))
     end
-    -- A game widget emptied of its own texts, as a full-screen canvas: widget, tree, root.
-    local HOST_CLASS = C.HOST_WIDGET
-    function K.hostWidget(pc)
-        local w = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):Create(pc, K.class(HOST_CLASS), pc)
-        local tree = w.WidgetTree
-        local root = tree.RootWidget
-        root:ClearChildren()   -- removes the "Witch It Beta Version" texts of the host widget
-        return w, tree, root
-    end
-
-    -- ---------------------------------------------------------------- the shield
-    -- A see-through button over the whole screen with a label at the top: {widget, button, text}.
-    -- A hint at the top of the screen (what a click in the level does now); it takes no clicks.
+    -- A hint at the top of the screen (what a click in the level does now); it takes no clicks. On the mods' layer
+    -- (UIKit's U.overlay, under the tool windows): hidden while a game menu is open, as every screen thing of the mods
+    -- (review 23.11: it went straight onto the screen, over the game's pause menu).
     function K.hint(pc, label)
-        local w, tree, root = K.hostWidget(pc)
-        if not w then return nil end
+        local w, root = R.packages.UIKit.overlay(pc, 100)
+        local tree = w.WidgetTree
         local frame, tb = K.construct("Border", tree), K.construct("TextBlock", tree)
-        if not (frame and tb) then return nil end
         tb:SetFont(K.font(16))
         tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 0.85, B = 0.35, A = 1 }, ColorUseRule = 0 })
         tb:SetText(FText(label or ""))
@@ -53,7 +41,6 @@ return function(R, C, K)
         slot:SetAlignment({ X = 0.5, Y = 0 })
         slot:SetPosition({ X = 0, Y = 64 })
         w:SetVisibility(3)   -- (hit-test invisible: the clicks go on)
-        w:AddToViewport(100)
         return { widget = w, text = tb }
     end
     -- Clicks in the level for editors: at the press of the game's click (its Fire input) an editor that
@@ -91,7 +78,10 @@ return function(R, C, K)
     function K.takePress(tag) if tag then seen[tag] = presses else taken = presses end end
     -- Is the press held now taken by every editor (the gizmo holds it, until it is let go)?
     function K.taken() return taken == presses and K.worldPressed() end
-    local function fire()
+    -- fn(pc) for each press that is the game's (no window under it, no editor claimed it).
+    local gamePress = {}
+    function K.on_game_press(fn) gamePress[#gamePress + 1] = fn end
+    local function fire(pc)
         -- (the button down: a press; up: its release)
         if R.native.key_down(R.codes.LEFT_MOUSE) then
             -- (both Fire events come for one press: it is decided once. A press later than that is a new
@@ -107,6 +97,7 @@ return function(R, C, K)
             for _, claim in ipairs(claims) do
                 if claim() then owner = 'held'; return true end
             end
+            for _, fn in ipairs(gamePress) do R.call(fn, pc) end
         elseif owner then owner = nil; return true end
     end
     R.pre(FIRE .. "7", fire)

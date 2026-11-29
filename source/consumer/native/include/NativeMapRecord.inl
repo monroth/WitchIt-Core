@@ -1,82 +1,95 @@
 // The map record (MAPDATA.md) on its way through the game's layout file functions.
-// Core hands the record to write next; the writer puts it on the first block row.
-// The reader takes it off every block row, so no live block carries it, and keeps
-// it for Core by file name. Block bytes: game bytes | records | u32 tail size | "WIP1".
+// Core hands the record to write next; the writer appends the carrier row that holds it (MapRecordRows.hpp).
+// The reader takes the record off the rows and the carrier away before anything spawns, and keeps the
+// record for Core by file name.
 std::string map_record_;
 std::unordered_map<std::string,std::string> read_map_records_;
 
-static std::optional<std::size_t> map_tail_start(const std::uint8_t* b,std::size_t n) {
-    if(n<8 || std::memcmp(b+n-4,"WIP1",4)!=0)return {};
-    std::uint32_t size{};std::memcpy(&size,b+n-8,4);
-    if(size<8 || size>n)throw std::runtime_error("map data tail size out of range");
-    return n-size;
-}
-// Records of one tail: id -> (version, data), in id order.
-static std::map<std::string,std::pair<std::uint8_t,std::string>> map_records(const std::uint8_t* b,std::size_t at,std::size_t end) {
-    std::map<std::string,std::pair<std::uint8_t,std::string>> out;
-    while(at<end) {
-        const std::size_t n=b[at];
-        if(at+1+n+5>end)throw std::runtime_error("truncated map data record");
-        std::string id(reinterpret_cast<const char*>(b+at+1),n);at+=1+n;
-        const auto version=b[at];std::uint32_t length{};std::memcpy(&length,b+at+1,4);at+=5;
-        if(at+length>end)throw std::runtime_error("truncated map data record");
-        out[id]={version,std::string(reinterpret_cast<const char*>(b+at),length)};at+=length;
+// A layout file function's statics list (/Script/PropWitchHuntModule.PlaceableStaticToSave rows) by reflection,
+// as the rows witchit::map_record::put and take work on.
+class MapRows {
+    FArrayProperty *list_,*materials_;
+    FScriptArrayHelper rows_;
+    FStructProperty *asset_,*location_,*scale_;
+    FNameProperty* name_;
+    FIntProperty* id_;
+    static FProperty* member(UStruct* type,const wchar_t* name) {
+        auto* p=type?type->FindProperty(FName(name,FNAME_Find)):nullptr;
+        if(!p)throw std::runtime_error("layout statics schema differs");
+        return p;
     }
-    return out;
-}
-static std::string map_tail(const std::map<std::string,std::pair<std::uint8_t,std::string>>& records) {
-    if(records.empty())return {};
-    std::string body;
-    for(const auto& [id,value]:records) {
-        body+=char(id.size());body+=id;body+=char(value.first);
-        const std::uint32_t length=std::uint32_t(value.second.size());body.append(reinterpret_cast<const char*>(&length),4);
-        body+=value.second;
+    static FScriptArray* address(FFrame& frame,FArrayProperty* list) {
+        auto* array=static_cast<FScriptArray*>(list->HasAnyPropertyFlags(CPF_OutParm)?FindOutParamValueAddress(frame,list):list->ContainerPtrToValuePtr<void>(frame.Locals()));
+        if(!array)throw std::runtime_error("layout statics address missing");
+        return array;
     }
-    const std::uint32_t size=std::uint32_t(body.size()+8);body.append(reinterpret_cast<const char*>(&size),4);body+="WIP1";
-    return body;
-}
-// Each block row of a layout file function's statics list, as its MaterialIndices array.
-template<class F> void map_rows(FFrame& frame,const wchar_t* name,F&& visit) {
-    auto* list=CastField<FArrayProperty>(property(frame.Node(),name));
-    auto* row=list?CastField<FStructProperty>(list->GetInner()):nullptr;
-    auto* bytes=row && row->GetStruct()?CastField<FArrayProperty>(row->GetStruct()->FindProperty(FName(L"MaterialIndices",FNAME_Find))):nullptr;
-    if(!bytes || !CastField<FByteProperty>(bytes->GetInner()))throw std::runtime_error("layout statics schema differs");
-    auto* array=static_cast<FScriptArray*>(list->HasAnyPropertyFlags(CPF_OutParm)?FindOutParamValueAddress(frame,list):list->ContainerPtrToValuePtr<void>(frame.Locals()));
-    if(!array)throw std::runtime_error("layout statics address missing");
-    FScriptArrayHelper rows(list,array);
-    for(int i=0;i<rows.Num();++i)visit(i,FScriptArrayHelper(bytes,bytes->ContainerPtrToValuePtr<void>(rows.GetRawPtr(i))));
-}
-static void set_bytes(FScriptArrayHelper& to,const std::string& game,const std::string& tail) {
-    to.Resize(int(game.size()+tail.size()));
-    if(!game.empty())std::memcpy(to.GetRawPtr(0),game.data(),game.size());
-    if(!tail.empty())std::memcpy(to.GetRawPtr(0)+game.size(),tail.data(),tail.size());
-}
-// Writer PRE: the record Core handed over goes onto the first block row, and only there.
+    static FArrayProperty* list(FFrame& frame,const wchar_t* name) {
+        auto* p=CastField<FArrayProperty>(property(frame.Node(),name));
+        if(!p || !CastField<FStructProperty>(p->GetInner()))throw std::runtime_error("layout statics schema differs");
+        return p;
+    }
+    void* row(int i){return rows_.GetRawPtr(i);}
+    FScriptArrayHelper materials(int i){return FScriptArrayHelper(materials_,materials_->ContainerPtrToValuePtr<void>(row(i)));}
+    FName& name(int i){return *name_->ContainerPtrToValuePtr<FName>(asset_->ContainerPtrToValuePtr<void>(row(i)));}
+    // X, Y, Z of a vector field of row i.
+    template<class F> void axes(int i,FStructProperty* vector,F&& each) {
+        void* at=vector->ContainerPtrToValuePtr<void>(row(i));
+        int k=0;
+        for(auto* key:{L"X",L"Y",L"Z"}) {
+            auto* p=CastField<FNumericProperty>(member(vector->GetStruct(),key));
+            if(!p || !p->IsFloatingPoint())throw std::runtime_error("layout statics vector differs");
+            each(k++,p,p->ContainerPtrToValuePtr<void>(at));
+        }
+    }
+public:
+    MapRows(FFrame& frame,const wchar_t* name):list_(list(frame,name)),rows_(list_,address(frame,list_)) {
+        UStruct* type=CastField<FStructProperty>(list_->GetInner())->GetStruct();
+        materials_=CastField<FArrayProperty>(member(type,L"MaterialIndices"));
+        asset_=CastField<FStructProperty>(member(type,L"PrimaryAssetId"));
+        location_=CastField<FStructProperty>(member(type,L"Location"));
+        scale_=CastField<FStructProperty>(member(type,L"Scale"));
+        id_=CastField<FIntProperty>(member(type,L"Id"));
+        name_=asset_?CastField<FNameProperty>(member(asset_->GetStruct(),L"PrimaryAssetName")):nullptr;
+        if(!materials_ || !CastField<FByteProperty>(materials_->GetInner()) || !location_ || !scale_ || !id_ || !name_)
+            throw std::runtime_error("layout statics schema differs");
+    }
+    std::size_t size(){return std::size_t(rows_.Num());}
+    std::string bytes(int i) {
+        auto b=materials(i);
+        return b.Num()?std::string(reinterpret_cast<const char*>(b.GetRawPtr(0)),std::size_t(b.Num())):std::string{};
+    }
+    void set_bytes(int i,const std::string& value) {
+        auto b=materials(i);b.Resize(int(value.size()));
+        if(!value.empty())std::memcpy(b.GetRawPtr(0),value.data(),value.size());
+    }
+    bool carrier(int i) {
+        if(name(i)!=FName(witchit::map_record::carrier_class,FNAME_Add))return false;
+        bool same=true;
+        axes(i,location_,[&](int k,FNumericProperty* p,void* v){same=same && p->GetFloatingPointPropertyValue(v)==witchit::map_record::carrier_location[k];});
+        return same;
+    }
+    void remove(int i){rows_.RemoveValues(i,1);}
+    // A carrier row after the game's own (MapRecordRows.hpp: what it is and why), its bytes still empty.
+    int append_carrier() {
+        const int i=rows_.AddValue();
+        name(i)=FName(witchit::map_record::carrier_class,FNAME_Add);
+        axes(i,location_,[](int k,FNumericProperty* p,void* v){p->SetFloatingPointPropertyValue(v,witchit::map_record::carrier_location[k]);});
+        axes(i,scale_,[](int,FNumericProperty* p,void* v){p->SetFloatingPointPropertyValue(v,1);});
+        id_->SetPropertyValue(id_->ContainerPtrToValuePtr<void>(row(i)),witchit::map_record::carrier_id);
+        return i;
+    }
+};
+// Writer PRE: the record Core handed over goes onto the carrier row; the game's rows stay as they are.
 void write_map_record(FFrame& frame) {
-    auto record=std::exchange(map_record_,std::string{});
-    map_rows(frame,L"PlaceableStaticsToSave",[&](int i,FScriptArrayHelper bytes) {
-        const auto* b=bytes.Num()?bytes.GetRawPtr(0):nullptr;const std::size_t n=bytes.Num();
-        const auto start=map_tail_start(b,n);
-        auto records=start?map_records(b,*start,n-8):decltype(map_records(b,0,0)){};
-        const bool had=records.erase("map")>0;
-        if(i==0 && !record.empty())records["map"]={1,record};
-        else if(!had)return;
-        std::string game(reinterpret_cast<const char*>(b),start.value_or(n));
-        set_bytes(bytes,game,map_tail(records));
-    });
+    const auto record=std::exchange(map_record_,std::string{});
+    MapRows rows(frame,L"PlaceableStaticsToSave");
+    witchit::map_record::put(rows,record);
 }
-// Reader POST: the record comes off every row and waits for Core under the file's name.
+// Reader POST: the record comes off the rows, the carrier goes, and the record waits for Core under the file's name.
 void read_map_record(FFrame& frame,const std::string& file) {
     read_map_records_.erase(file);
-    map_rows(frame,L"PlaceableStaticsToLoad",[&](int,FScriptArrayHelper bytes) {
-        const auto* b=bytes.Num()?bytes.GetRawPtr(0):nullptr;const std::size_t n=bytes.Num();
-        const auto start=map_tail_start(b,n);if(!start)return;
-        auto records=map_records(b,*start,n-8);
-        auto found=records.find("map");if(found==records.end())return;
-        read_map_records_[file]=found->second.second;records.erase(found);
-        std::string game(reinterpret_cast<const char*>(b),*start);
-        set_bytes(bytes,game,map_tail(records));
-    });
+    MapRows rows(frame,L"PlaceableStaticsToLoad");
+    if(auto record=witchit::map_record::take(rows))read_map_records_[file]=*record;
 }
 static int map_record_lua(const Lua&) {
     witchit::uikit::HostStack s(witchit::uikit::resolve_host_values(UE4SS_LUA_HOST_CAP_SCALARS_V1),UE4SS_LUA_HOST_CAP_SCALARS_V1);

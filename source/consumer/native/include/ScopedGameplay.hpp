@@ -85,6 +85,43 @@ class ScopedGameplay final:public std::enable_shared_from_this<ScopedGameplay> {
    }
   }catch(const std::exception& error){uikit::callback_error(L"intercept",path,error.what());}catch(...){uikit::callback_error(L"intercept",path,"unknown C++ exception");}return false;
  }
+ // A widget's key event (a Blueprint OnPreviewKeyDown / OnKeyDown: a key event in, an event reply out).
+ // Lua gets the widget and the key's engine name before the Blueprint runs; true passes the key on as
+ // if the widget ignored it: the Blueprint does not run and its reply is unhandled (the reply type's
+ // default), so the key goes on to the game. The key event's own key is private to C++: the game's
+ // KismetInputLibrary.GetKey reads it, as the Blueprint itself does.
+ bool key_event(const std::wstring& path,UObject* widget,RC::Unreal::FFrame& frame,void* reply) noexcept {
+  using namespace RC::Unreal;std::lock_guard lock(mutex_);if(!enabled_)return false;
+  try {
+   FStructProperty *event{},*returned{};
+   for(auto* p:TFieldRange<FProperty>(frame.Node()))if(auto* st=CastField<FStructProperty>(p);st && p->HasAnyPropertyFlags(CPF_Parm)) {
+    const auto type=st->GetStruct()->GetPathName();
+    if(p->HasAnyPropertyFlags(CPF_ReturnParm)){if(type==L"/Script/UMG.EventReply")returned=st;}
+    else if(type==L"/Script/SlateCore.KeyEvent" && !p->HasAnyPropertyFlags(CPF_OutParm))event=st;
+   }
+   require(event && returned && reply && frame.Locals());
+   auto* library=UObjectGlobals::StaticFindObject<UObject*>(nullptr,nullptr,L"/Script/Engine.Default__KismetInputLibrary");
+   auto* get=UObjectGlobals::StaticFindObject<UFunction*>(nullptr,nullptr,L"/Script/Engine.KismetInputLibrary:GetKey");
+   require(library && get);
+   native::Parameters args(get);
+   auto* input=CastField<FStructProperty>(get->FindProperty(FName(L"Input",FNAME_Find)));
+   auto* output=CastField<FStructProperty>(get->FindProperty(FName(L"ReturnValue",FNAME_Find)));
+   require(input && output && input->GetStruct().Get()==event->GetStruct().Get());
+   input->CopyCompleteValue(args.value(input),event->ContainerPtrToValuePtr<void>(frame.Locals()));
+   library->ProcessEvent(get,args.data());
+   auto* name=CastField<FNameProperty>(output->GetStruct()->FindProperty(FName(L"KeyName",FNAME_Find)));require(name);
+   const auto wide=name->ContainerPtrToValuePtr<FName>(args.value(output))->ToString();
+   std::string key;for(auto c:wide)key+=c<128?static_cast<char>(c):'?';
+   Stack s(host_);if(!entry(s))return false;const int top=s.top();
+   struct Restore{Stack& s;int top;~Restore(){s.restore(top);}} restore{s,top};
+   const auto snapshot=subscriptions_;
+   for(const auto& [id,sub]:snapshot)if(sub->active && sub->path==L"key:"+path){
+    s.push_reference(sub->fn);s.object(widget);s.string(key);
+    const bool pass=s.call(2,1,L"key_event",path)&&s.get_boolean(-1);s.set_top(top);
+    if(pass){returned->ClearValue(reply);return true;}
+   }
+  }catch(const std::exception& error){uikit::callback_error(L"key_event",path,error.what());}catch(...){uikit::callback_error(L"key_event",path,"unknown C++ exception");}return false;
+ }
  void asset_ready(const std::wstring& path,const std::string& error) noexcept {
   std::lock_guard lock(mutex_);if(!enabled_)return;
   try {
@@ -100,12 +137,15 @@ class ScopedGameplay final:public std::enable_shared_from_this<ScopedGameplay> {
    idle_ready(s);
   }catch(const std::exception& error){uikit::callback_error(L"on_asset",path,error.what());}catch(...){uikit::callback_error(L"on_asset",path,"unknown C++ exception");}
  }
- // Once no class this runtime asked for is loading: each waiting callback once.
+ // Once no class this runtime asked for is loading: each waiting callback once. The wait is dropped before its
+ // callback runs (the function stays on the stack): a load or spawn inside it settles loading again and comes back
+ // here, which must not find it waiting still (live VM2 22.11: the Imposturous editor's drawing re-entered itself
+ // until Lua's C stack ran out; review R3 #10).
  void idle_ready(Stack& s) {
   if(engine_.loading())return;
   const int top=s.top();const auto snapshot=subscriptions_;
   for(const auto& [id,sub]:snapshot)if(sub->active && sub->path==L"idle"){
-   s.push_reference(sub->fn);s.call(0,0,L"on_idle",sub->path);s.set_top(top);cancel(s,id);
+   s.push_reference(sub->fn);cancel(s,id);s.call(0,0,L"on_idle",sub->path);s.set_top(top);
   }
  }
  void replication_applied(UObject* object) noexcept {
@@ -177,13 +217,27 @@ class ScopedGameplay final:public std::enable_shared_from_this<ScopedGameplay> {
    auto* fn=frame.Node();if(fn->GetPathName()!=path)return;
    if(fn->HasAnyFunctionFlags(FUNC_Native))return;
    bool observation=false;
-   for(auto* p:TFieldRange<FProperty>(fn))if(p->HasAnyPropertyFlags(CPF_ReturnParm|CPF_OutParm)) {
+   // (a const reference is an input - an input event's Key: the function is skippable, as the runtime's schema says)
+   for(auto* p:TFieldRange<FProperty>(fn))if(p->HasAnyPropertyFlags(CPF_ReturnParm) || p->HasAnyPropertyFlags(CPF_OutParm) && !p->HasAnyPropertyFlags(CPF_ConstParm)) {
     auto self=weak.lock();if(!self || !self->observed_.contains(path))return;
     observation=true;
    }
    if(auto self=weak.lock();self && self->intercept(path,object,frame) && !observation)data.PreventOriginalFunctionCall();
   },{false,false,STR("WitchItNativeProducer"),STR("Native.intercept"),filter});
   require(id!=Hook::ERROR_ID);hooks_.emplace(path,id);
+ }
+ // One PRE callback per key event function (by its name, then its path), before its Blueprint.
+ void install_key(const std::wstring& path) {
+  using namespace RC::Unreal;if(hooks_.contains(L"key:"+path))return;
+  const auto colon=path.rfind(L':');require(colon!=std::wstring::npos && colon+1<path.size());
+  FName name(path.substr(colon+1).c_str(),FNAME_Add);
+  Hook::FScriptNameFilter filter{{static_cast<std::int32_t>(name.GetComparisonIndex().ToUnstableInt())}};
+  std::weak_ptr<ScopedGameplay> weak=this->shared_from_this();
+  auto id=Hook::RegisterProcessLocalScriptFunctionPreCallback([weak,path](auto& data,UObject* object,FFrame& frame,void* reply){
+   auto* fn=frame.Node();if(fn->GetPathName()!=path || fn->HasAnyFunctionFlags(FUNC_Native))return;
+   if(auto self=weak.lock();self && self->key_event(path,object,frame,reply))data.PreventOriginalFunctionCall();
+  },{false,false,STR("WitchItNativeProducer"),STR("Native.key_event"),filter});
+  require(id!=Hook::ERROR_ID);hooks_.emplace(L"key:"+path,id);
  }
  // The executing intercepted call's parameters (only inside that call's intercept, on its own
  // object), by a path of members: "Param.Member.Map[Key].Member", a map's key an FName. Read: a bool
@@ -336,6 +390,12 @@ class ScopedGameplay final:public std::enable_shared_from_this<ScopedGameplay> {
    require(s.is_function(3));auto p=s.get_string(2);require(p && p->size()<1024);
    std::wstring path(p->begin(),p->end());install(path,op=="observe");
    require(next_<INT64_MAX);auto sub=std::make_shared<Subscription>();sub->path=path;sub->fn=s.reference(3);
+   try{s.integer(next_+1);subscriptions_.emplace(++next_,sub);}catch(...){s.release(sub->fn);throw;}return 1;
+  }
+  if(op=="key_event") {
+   require(s.is_function(3));auto p=s.get_string(2);require(p && p->size()<1024);
+   std::wstring path(p->begin(),p->end());install_key(path);
+   require(next_<INT64_MAX);auto sub=std::make_shared<Subscription>();sub->path=L"key:"+path;sub->fn=s.reference(3);
    try{s.integer(next_+1);subscriptions_.emplace(++next_,sub);}catch(...){s.release(sub->fn);throw;}return 1;
   }
   if(op=="await_update") {

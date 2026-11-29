@@ -1,0 +1,62 @@
+# The version grammar's cases, one file for both sides: the launcher (launcher/src/resolve.rs,
+# test grammar_shared_with_core) and Core (modpack.lua P.version, tests/versions.lua) check the same lines.
+# kind <version> release|nightly|dev|none   base <version> <its release>   order <a> <|=|> <b>
+# same <a> <b> yes|no (one build: the same version, or local builds of one release and content)
+kind 0.5.0 release
+kind 10.20.30 release
+kind 000.5.0 release
+kind 123456789.0.0 release
+kind 0.5.0-nightly.202611221530 nightly
+kind 0.5.0-nightly.7 nightly
+kind 0.5.0-nightly.123456789012345678 nightly
+kind 0.6.0-dev.202611221530+ab12cd34 dev
+kind 0.6.0-dev.000000000000+00000000 dev
+kind 123.456.789-dev.202611221530+ab12cd34 dev
+kind 123456789.123456789.123-dev.202611221530+ab12cd34 none
+kind 0.6.0-dev.202611221530+AB12CD34 none
+kind 0.6.0-dev.202611221530+ab12cd3 none
+kind 0.6.0-dev.202611221530+ab12cd345 none
+kind 0.6.0-dev.202611221530+ab12cd3g none
+kind 0.6.0-dev.20261122153+ab12cd34 none
+kind 0.6.0-dev.2026112215300+ab12cd34 none
+kind 0.6.0-dev.2026112215x0+ab12cd34 none
+kind 0.6.0-dev.ab12cd34 none
+kind 0.6.0-dev.202611221530 none
+kind 0.6.0-dev.+ab12cd34 none
+kind 0.6.0+ab12cd34 none
+kind 0.5.0-nightly. none
+kind 0.5.0-nightly.1234567890123456789 none
+kind 0.5.0-nightly.7-dev.202611221530+ab12cd34 none
+kind 0.10.0-alpha none
+kind 0.5.0- none
+kind 0.5 none
+kind 0.5.0.1 none
+kind +1.0.0 none
+kind 1.+0.0 none
+kind 1234567890.0.0 none
+kind -1.0.0 none
+kind v0.5.0 none
+kind 0.5.0x none
+base 0.6.0-dev.202611221530+ab12cd34 0.6.0
+base 0.5.0-nightly.7 0.5.0
+base 0.5.0 0.5.0
+order 0.5.0-nightly.7 < 0.5.0
+order 0.5.0-nightly.7 < 0.5.0-nightly.8
+order 0.5.0-nightly.99 < 0.5.0-nightly.100000
+order 0.5.1 > 0.5.0-nightly.999
+order 0.4.9 < 0.5.0-nightly.1
+order 0.5.0 < 0.5.1-nightly.1
+order 0.9.0 < 0.10.0
+order 0.5.0 = 0.5.0
+order 0.5.0 = 0.5.0-dev.202611221530+ab12cd34
+order 0.5.0-dev.202611221530+ab12cd34 < 0.5.0-dev.202611230900+00000000
+order 0.5.0-dev.202611221530+ab12cd34 = 0.5.0-dev.202611221530+00000000
+order 0.5.0-nightly.7 < 0.5.0-dev.202611221530+ab12cd34
+order 0.5.0-dev.209912312359+ab12cd34 < 0.5.1-nightly.1
+same 0.5.0 0.5.0 yes
+same 0.5.0 0.5.1 no
+same 0.6.0-dev.202611221530+ab12cd34 0.6.0-dev.202611221530+ab12cd34 yes
+same 0.6.0-dev.202611221530+ab12cd34 0.6.0-dev.202611230900+ab12cd34 yes
+same 0.6.0-dev.202611221530+ab12cd34 0.6.0-dev.202611221530+00000000 no
+same 0.6.0-dev.202611221530+ab12cd34 0.6.1-dev.202611221530+ab12cd34 no
+same 0.6.0-dev.202611221530+ab12cd34 0.6.0 no

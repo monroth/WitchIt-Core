@@ -1,10 +1,10 @@
 -- The Custom Maps tab's own controls: a search over the maps' names and file names, and a box
 -- that shows incompatible maps too, dimmed and still selectable; in Creative (every map opens) a
--- choice of the kind of maps instead: all, normal, or a mode's (C.catalog.view; Core narrows the list).
-return function(R, C, U, I)
+-- choice of the kind of maps instead: all, normal, or a mode's (K.view; the catalog narrows the list).
+return function(R, C, U, I, K)
     local list = '/Game/UserInterface/Maps/WB_MapList.WB_MapList_C'
-    local view = C.catalog.view
-    local function narrow(w) if R.valid(w) then C.catalog.narrow(w) end end
+    local view = K.view
+    local function narrow(w) if R.valid(w) then K.narrow(w) end end
     -- The game's small checkbox (the autosave box's class) tells its changes through its box's event.
     local small = '/Game/UserInterface/UIElements/WB_CheckBoxWithLabelSmall.WB_CheckBoxWithLabelSmall_C'
     local boxes = {}   -- widget address -> on_change(checked)
@@ -18,7 +18,7 @@ return function(R, C, U, I)
         local own = rows[I.id(w)]
         if not own or not R.valid(own.row) then return end
         own.row:SetVisibility(w.CurrentMapCategory == 1 and 0 or 1)
-        local creative = C.catalog.creative(w)
+        local creative = K.creative(w)
         own.box:SetVisibility(creative and 1 or 0)
         own.kinds:SetVisibility(creative and 0 or 1)
     end
@@ -42,7 +42,7 @@ return function(R, C, U, I)
         boxes[I.id(box)] = function(on) view.all = on; narrow(w) end
         box.Slot:SetPadding({Left = 24, Top = 0, Right = 0, Bottom = 0}); box.Slot:SetVerticalAlignment(2)
         local choices = {{value = 'all', label = 'All maps'}}
-        for _, genre in ipairs(C.catalog.genres()) do choices[#choices + 1] = genre end
+        for _, genre in ipairs(K.genres()) do choices[#choices + 1] = genre end
         -- (no label: the choice itself fills the fixed width, wide enough for its longest option)
         local kinds = I.native(row, 'SizeBox')
         kinds:SetWidthOverride(330)
@@ -58,7 +58,7 @@ return function(R, C, U, I)
     -- A map the chosen mode cannot play, shown with the box ticked.
     for _, asset in ipairs({'WB_MapButton', 'WB_MapListButton'}) do
         R.post('/Game/UserInterface/Maps/'..asset..'.'..asset..'_C:SetIndividualParameters', function(tile)
-            tile:SetRenderOpacity(C.catalog.dimmed(tile.ItemData) and .45 or 1)
+            tile:SetRenderOpacity(K.dimmed(tile.ItemData) and .45 or 1)
         end)
     end
 end

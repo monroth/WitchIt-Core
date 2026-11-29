@@ -25,7 +25,7 @@ return function(R, C, U, I)
         if not failure then return end
         -- (one file to send: the logs and the mods' settings - user 11-20)
         U.question('Mod error',failure,function(yes)
-            if yes then U.message('Bug report','Saved to:\n'..C.save_report()..'\n\nSend this file to the mod author.') end
+            if yes then U.save_report() end
         end)
         failure=nil
     end
@@ -145,14 +145,13 @@ return function(R, C, U, I)
         mods = {phase = 'asked', record = {saved=saved}}
         I.change_menu(manager,11,function() finish(manager) end)
     end)
-    -- The main menu tells what waits for a restart: mods switched on or off, or downloaded ones.
+    -- The main menu tells what waits for a restart: downloaded mods.
     R.post('/Game/UserInterface/WB_MainMenu.WB_MainMenu_C:Construct',function(screen)
         local state=I.state(screen)
         if not state.update_notice then state.update_notice=select(2,U.text(screen.Settings:GetParent(),{text='',width=400})) end
         local status=C.mods.status()
         local kind=status.update and status.update.kind
-        state.update_notice(status.restart_required and 'Restart the game to apply changes.'
-            or kind=='downloaded' and 'Mods downloaded. Restart the game to use them.' or kind=='updated' and 'Mods updated.' or '')
+        state.update_notice(kind=='downloaded' and 'Mods downloaded. Restart the game to use them.' or kind=='updated' and 'Mods updated.' or '')
     end)
     R.post(I.path('B_MenuUIManager', 'ChangeMenu', I.managers), function(manager)
         if manager.CurrentMenuState == 11 then finish(manager) elseif mods then close() end
@@ -219,33 +218,18 @@ return function(R, C, U, I)
         local state = I.state(screen)
         if not state.vanilla then
             -- It also chooses the mode (a mode module's, such as Fill a Pot+ on Fill a Pot, is played
-            -- on a server that is not vanilla): a change of mode, which Core's memory follows.
-            -- Turned on, it takes back a chosen map that needs a module (the mode's default instead).
+            -- on a server that is not vanilla): a change of mode, which Core's memory follows. (A chosen
+            -- map that needs mods is MapKit's to take back, as the screen updates.)
             local widget, set = U.checkbox(screen.CheckBox_DisableStartTimer:GetParent(), {
                 label='Vanilla server', value=policy.VanillaServer, default=C.mods.VANILLA.match.default,
                 on_change=function(value)
                     C.memory.switch(screen, function() C.mods.set_vanilla('match', value) end)
-                    local options = screen.NextMatchOptions
                     R.log('UIKit','Vanilla server box: %s',value and 'on' or 'off')
-                    if value and next(C.catalog.chosen_needs(options)) then
-                        R.log('UIKit','The chosen map needs mods: back to the default map')
-                        C.catalog.unpick(options)
-                        screen:SetGameModeDefaultValues(false)
-                    end
                     screen:UpdateWidgetVisibility()
                 end})
             state.vanilla = {widget=widget, set=set}
         end
         local session = C.session()
-        -- A saved map the chosen mode does not play (left by another screen or mode: the screens share
-        -- the options) is taken back for the mode's own default.
-        local options = screen.NextMatchOptions
-        if not screen.InGame and options.CustomMapSelected and not C.catalog.plays(options) then
-            R.log('UIKit','The chosen saved map does not play in this mode: back to the mode\'s default map')
-            C.catalog.unpick(options)
-            screen:SetGameModeDefaultValues(false)
-            screen:UpdateWidgetVisibility()
-        end
         state.vanilla.widget:SetIsEnabled(session.role ~= 'host')
         if session.role == 'host' then state.vanilla.set(session.is_vanilla_session) else state.vanilla.set(policy.VanillaServer) end
     end

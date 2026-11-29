@@ -1,5 +1,6 @@
 -- One undo for every editor: an action is one step (nested actions too); another editor's part is
 -- asked once per key and step and put back last-in first; a world end forgets the steps.
+local game=dofile('review-tests/reflection/game.lua')
 local ends
 local hooks,frames={},{}
 local pres={}
@@ -8,15 +9,18 @@ local R={log=function() end,pre=function(p,f) pres[p]=f end,on=function(e,f) if 
 -- (the runtime's own: a callback's failure is told, not thrown; a valid object or nil)
 R.finally=R.finally or function(fn,after,...) local r=table.pack(xpcall(fn,debug.traceback,...)) after() if not r[1] then error(r[2],0) end return table.unpack(r,2,r.n) end   -- (the runtime's)
 R.call=R.call or function(fn,...) local ok,v=pcall(fn,...) if ok then return v end;print('[Error] '..tostring(v)) end
-R.native=R.native or {load_asset=function(p) return StaticFindObject(p) end}
+R.native=R.native or {}
+R.asset=function(p) return StaticFindObject(p) end
 R.native.on_input=R.native.on_input or function() end
 R.native.key_down=R.native.key_down or function() return false end
+R.assets=function() end
 R.valid=R.valid or function(v) if v~=nil and (type(v)~='table' or v.IsValid==nil or v:IsValid()) then return v end end
-local pc={IsLocalController=function() return true end,IsValid=function() return true end}
+local pc=game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C',{IsLocalController=function() return true end,IsValid=function() return true end})
 local session={is_creative=true,pc=pc}
 local C={session=function() return session end}
 StaticFindObject=function() return nil end
 C.CREATIVE_PC='/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C'
+C.CREATIVE_GS='/Game/Blueprints/Gamemodes/CreativeMode/B_CreativeGameState.B_CreativeGameState_C'
 local K=dofile('candidate/runtime-source/WorldKit/package.lua')(R,C)
 local reverted={}
 local value='a'
@@ -47,20 +51,21 @@ local told=0
 K.on_selection(function(p) assert(p==pc);told=told+1 end)
 local cp='/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C:'
 hooks[cp..'SelectActor'](pc);hooks[cp..'DeselectSingleActor'](pc)
-hooks[cp..'SelectMultiple']({IsLocalController=function() return false end})
+hooks[cp..'SelectMultiple'](game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C',{IsLocalController=function() return false end}))
 assert(#frames==1,'one telling per frame');frames[1]();assert(told==1)
 -- Selecting many: each new object is marked once and the game's SelectMultiple runs once (it
 -- marks every selected object again, so one call per object would cost the square).
-local game={marks=0,selected={}}
-local function actor(n) return {n=n,GetAddress=function() return n end,IsValid=function() return true end,IsA=function() return false end} end
+local tally={marks=0,selected={}}
+local function actor(n) return game.stub('/Script/Engine.Actor',{n=n,GetAddress=function() return n end,IsValid=function() return true end,IsA=function() return false end}) end
 local function arr(t) return setmetatable({GetArrayNum=function() return #t end},{__index=function(_,i) return t[i] end}) end
 local gpc={}
-function gpc:SelectActor(a) game.marks=game.marks+1;a.marked=true end
+function gpc:SelectActor(a) tally.marks=tally.marks+1;a.marked=true end
 function gpc:SelectMultiple(a) self.list[#self.list+1]=a;for _,x in ipairs(self.list) do self:SelectActor(x) end end
 function gpc:DeselectMultipleActors() self.list={} end
 gpc.list={}
 setmetatable(gpc,{__index=function(t,k) if k=='SelectedActors' then return arr(rawget(t,'list')) end end,
     __newindex=function(t,k,v) if k=='SelectedActors' then rawset(t,'list',v) else rawset(t,k,v) end end})
+game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C',gpc)
 local many={};for i=1,300 do many[i]=actor(i) end
 K.selectMany(gpc,many,false)
 local all=true;for _,a in ipairs(many) do all=all and a.marked==true end
@@ -81,6 +86,37 @@ local before=K.undo.count()
 pres[CTRL..'PlaceActorServer'](gp);placed[#placed+1]=named(501);hooks[CTRL..'PlaceActorServer'](gp)
 assert(K.undo.count()==before+1 and K.undo.top()=='place','the palette\'s place is a step: undo names it')
 K.undo.begin('brush stroke');K.undo.finish()
-pres[CTRL..'DuplicateMultipleServer'](gp);placed[#placed+1]=named(502);hooks[CTRL..'DuplicateMultipleServer'](gp)
+-- (the game's copy tells its pairs - original, copy - and is then asked to select the copies, TODO 314)
+local pair={ForEach=function(_,fn) fn({get=function() return placed[1] end},{get=function() return named(502) end}) end}
+function gp:ConfirmDuplicateMultipleServer() end
+game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C',gp)
+pres[CTRL..'DuplicateMultipleServer'](gp);hooks[C.CREATIVE_GS..':NotifyDuplicatedActors'](nil,pair);hooks[CTRL..'DuplicateMultipleServer'](gp,{placed[1]},false)
 assert(K.undo.top()=='copy','the game\'s copy after a tool\'s step: the copy is the last')
 print('PASS WorldKit undo and selection')
+-- The game's own drag is a "move" step only when the press was the game's: a press an editor claimed (the mods'
+-- gizmo resizing a blocker) is that editor's step alone (live VM2 22.11: the resize was undone as "move").
+do
+    local FIRE=C.CREATIVE_PC..':InpActEvt_Fire_K2Node_InputActionEvent_'
+    local STOP=C.CREATIVE_PC..':StopModifyingAndDraggingActor'
+    local box={z=0}
+    K.selection=function() return {box} end
+    K.fullName=function() return 'Box' end
+    K.getLoc=function(a) return {X=0,Y=0,Z=a.z} end
+    K.getRot=function() return {Pitch=0,Yaw=0,Roll=0} end
+    K.getScale=function() return {X=1,Y=1,Z=1} end
+    R.native.key_down=function() return true end
+    R.codes=R.codes or {LEFT_MOUSE=1}
+    local claimed=false
+    K.claimWorld(function() return claimed end)
+    ends()
+    claimed=true;pres[FIRE..'7'](pc)
+    K.undo.begin('size');K.undo.add('size',function() return function() end end);box.z=50;K.undo.finish()
+    R.native.key_down=function() return false end;pres[FIRE..'8'](pc);hooks[STOP](pc)
+    assert(K.undo.count()==1 and K.undo.top()=='size','a claimed press records no move of the game: '..tostring(K.undo.top()))
+    claimed=false;R.native.key_down=function() return true end
+    os.execute('sleep 0.06')
+    pres[FIRE..'7'](pc);box.z=80
+    R.native.key_down=function() return false end;pres[FIRE..'8'](pc);hooks[STOP](pc)
+    assert(K.undo.count()==2 and K.undo.top()=='move','the game\'s own drag is a move step')
+end
+print('PASS a claimed press is no game move step')

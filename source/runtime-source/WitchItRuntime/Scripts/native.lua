@@ -8,20 +8,16 @@ return function(R)
     end
     function N.intercept(path,fn) return subscription('intercept',path,fn) end
     function N.observe(path,fn) return subscription('observe',path,fn) end
-    function N.on_asset(path,fn) return subscription('await_asset',path,fn) end
+    -- fn(asset) once a leaf asset is in memory (at once when it is), fn(nil,why) when the game has none: the
+    -- runtime's asset mechanism (assets.lua: R.assets, R.asset, R.on_asset) is its one user.
+    function N.await_asset(path,fn) return subscription('await_asset',path,fn) end
     function N.on_save(fn) saves[#saves+1]=fn end
     function N.on_input(fn) return subscription('input',fn) end
     function N.on_update(fn) return subscription('await_update',fn) end
-    function N.load_asset(path)
-        local resident=R.valid(StaticFindObject(path))
-        if resident then return resident end
-        -- (a load the game has to do now, and the game's call it was asked from: user 11-20, a load that never
-        -- finished stopped the game and no log said which - told before and after, for every mod)
-        R.log('WitchItRuntime','Loading %s (in %s)',path,R.current_hook or 'no hook')
-        local loaded=raw('load_asset',path)
-        R.log('WitchItRuntime','Loaded %s: %s',path,loaded and 'ok' or 'missing')
-        return loaded
-    end
+    -- A widget's key event (its Blueprint OnPreviewKeyDown or OnKeyDown, by path): fn(widget,key) before
+    -- the Blueprint, key the engine's name ('Tab', 'LeftShift'); true passes the key on as if the widget
+    -- ignored it (its Blueprint does not run, its reply is unhandled), so the game's input gets it.
+    function N.on_key(path,fn) return subscription('key_event',path,fn) end
     -- An actor of the match (the host's: the authority's spawn), or, spawn_local, one of this
     -- machine's own (a guest too).
     local function spawner(op)
@@ -38,6 +34,7 @@ return function(R)
     function N.release_source_actors() return raw('release_source_levels') end
     -- fn() once no class this runtime asked for is loading (at once when none is). Creating many
     -- actors while one loads can hang the game (the loader holds a lock those creations wait for).
+    -- One delivery: the native part lets go of the wait before it calls fn, so fn's own loads never bring it back.
     function N.on_idle(fn) return subscription('await_idle',fn) end
     -- Inside an intercept of object's call: its parameters by a path ("Param.Member.Map[Key].Member",
     -- a map's key an FName): read (a bool or a string there, true for anything else there, nil when

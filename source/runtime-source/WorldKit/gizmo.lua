@@ -2,20 +2,24 @@
   WorldKit gizmo: K.newGizmo(opts) for an editor's own points.
 
   The editor gives a list of "handles" (points they use: the custom contact point, the first copy of Copies, the
-  fixed curve points, the measuring points ...). The gizmo is drawn on the screen (like the other markers) at
-  the picked handle:
+  fixed curve points, the measuring points ...). The gizmo at the picked handle is the game's own Creative gizmo
+  (TODO 305, user 22.11: ours looked unlike the game and lagged behind the camera): its actors are put in the
+  level, so the engine draws them with the camera of the frame, and they look, light up and keep their size on
+  the screen as the game's do (distance / 500):
     red / green / blue arrows   drag = move along X / Y / Z (the object's own axes where the point belongs to it)
-    middle dot                  drag = slide it over the surface under the mouse
-    rings (handles that turn)   drag = turn around the handle's own X (red) / Y (green) / Z (blue)
-    white arrow                 the handle's front (+X) - which way it faces
-  Clicking another handle's dot picks it. With "Click in the level moves the point" on, a click anywhere else
+    yellow ball                 drag = slide it over the surface under the mouse
+    quarter rings (handles that turn: the game's turning gizmo, its ring nearest the camera)
+                                drag = turn around the handle's own X (red) / Y (green) / Z (blue)
+    white rod                   the handle's front (+X) - which way it faces
+  The other handles are dots (WorldKit marks); clicking one picks it. With "Click in the level moves the point" on, a click anywhere else
   puts the picked handle there. Its clicks are claimed from the game's (WorldKit's claimed world clicks) only over its parts.
 
   handle = { id, pos = {X,Y,Z}, frame = rotator or nil, label,
              move = function(newPos), turn = function(newRotator), done = function() }
   opts: snap() -> step (cm), angle (degrees) for dragging (0: free); click() -> true when a click in
   the level moves the picked point.
-  Returns { update(pc, handles) -> marks, reset(), dragging(), active() }.
+  Returns { update(pc, handles, pressed) -> marks, consumed, finished; hide(); reset(); dismiss(); back();
+  dismissed(); dragging(); wants(); active() }.
 ]]
 return function(R, Core, K)
 function K.newGizmo(opts)
@@ -24,10 +28,23 @@ local v3, vadd, vsub, vmul, vdot, vcross, vlen, vnorm = M.v3, M.vadd, M.vsub, M.
 local mFromRot, mToRot = M.mFromRot, M.mToRot
 
 local G = { active = nil, drag = nil, wasDown = false, hover = nil, changed = false, off = false }
-local RED, GRN, BLU = { R = 1, G = 0.25, B = 0.25, A = 1 }, { R = 0.25, G = 1, B = 0.35, A = 1 }, { R = 0.3, G = 0.55, B = 1, A = 1 }
-local HOT, WHITE, GREY = { R = 1, G = 0.95, B = 0.2, A = 1 }, { R = 1, G = 1, B = 1, A = 1 }, { R = 0.75, G = 0.75, B = 0.8, A = 1 }
-local AXES = { { "x", v3(1, 0, 0), RED }, { "y", v3(0, 1, 0), GRN }, { "z", v3(0, 0, 1), BLU } }
-local RING_SEG = 20
+local WHITE, GREY = { R = 1, G = 1, B = 1, A = 1 }, { R = 0.75, G = 0.75, B = 0.8, A = 1 }
+local AXES = { { "x", v3(1, 0, 0) }, { "y", v3(0, 1, 0) }, { "z", v3(0, 0, 1) } }
+local ZERO = { Pitch = 0, Yaw = 0, Roll = 0 }
+-- The game's gizmo (/Game/Features/CreativMode/Gizmos): its moving and its turning actors, and their parts as the
+-- game names them (B_BaseGizmo's colours: Selected<axis> / Unselected<axis>, SelectedOpacity / UnselectedOpacity).
+local GAME = "/Game/Features/CreativMode/Gizmos/"
+local MOVE, TURN = GAME .. "B_MovementGizmo.B_MovementGizmo_C", GAME .. "B_RotationGizmo.B_RotationGizmo_C"
+local PARTS = {
+    move = { x = { "X" }, y = { "Y" }, z = { "Z" }, free = { "Uniform" } },
+    turn = { rx = { "X1", "X2", "X3", "X4" }, ry = { "Y1", "Y2", "Y3", "Y4" }, rz = { "Z1", "Z2", "Z3", "Z4" } },
+}
+local GAME_AXIS = { x = "X", y = "Y", z = "Z", free = "Uniform", rx = "X", ry = "Y", rz = "Z" }
+-- Their shapes at size 1 (from the game's assets): an arrow (MoveGizmo, 40 out along its axis) reaches from 20 to
+-- 70.7 out, 5 thick; the ball (Sphere x0.3) is 15 round; the quarter rings (RotationGizmoArrow at (+-35, +-35)
+-- between the other two axes) are 49.5 out. The mouse finds the parts by these.
+local ARROW_FROM, ARROW_TO, ARROW_R, BALL, RING = 20, 70.7, 5, 15, 49.5
+local RING_SEG = 8   -- (a quarter ring as segments, for the mouse)
 
 local WLL
 local function mousePx(pc)
@@ -56,19 +73,6 @@ local function rotAround(v, n, th)
     local c, s = math.cos(th), math.sin(th)
     return vadd(vadd(vmul(v, c), vmul(vcross(n, v), s)), vmul(n, vdot(n, v) * (1 - c)))
 end
-local function perp(n)
-    local u = vnorm(vcross(n, math.abs(n.Z) < 0.9 and v3(0, 0, 1) or v3(1, 0, 0)))
-    return u, vcross(n, u)
-end
-local function ringPts(p, n, r)
-    local u, w = perp(n)
-    local out = {}
-    for i = 0, RING_SEG do
-        local a = i / RING_SEG * 2 * math.pi
-        out[#out + 1] = vadd(p, vadd(vmul(u, math.cos(a) * r), vmul(w, math.sin(a) * r)))
-    end
-    return out
-end
 local function frameAxes(rot)
     local m = mFromRot(rot)
     return { m.X, m.Y, m.Z }
@@ -85,21 +89,32 @@ end
 local function snapStep() local step = opts.snap(); return math.max(0, step) end
 local function snapAng() local _, angle = opts.snap(); return math.max(0, angle) end
 
--- the parts of the gizmo at handle h (world positions); size = constant on the screen
+-- the parts of the gizmo at handle h (world positions), at the game's size: distance / 500 (its UpdateGizmoActor)
 local function parts(pc, h)
     local cam = camLoc(pc)
-    local L = 100
-    if cam then L = math.max(20, vlen(vsub(h.pos, cam)) * 0.12) end
-    local P = { L = L, axes = {}, rings = {} }
+    local s = math.max(0.02, vlen(vsub(h.pos, cam)) / 500)
+    local P = { s = s, L = ARROW_TO * s, axes = {}, rings = {} }
     local A = h.axes and frameAxes(h.axes) or nil   -- the object's own axes (X = its front) when the handle has them
     for i, a in ipairs(AXES) do
         local dir = A and A[i] or a[2]
-        P.axes[#P.axes + 1] = { id = a[1], dir = dir, tip = vadd(h.pos, vmul(dir, L)), color = a[3] }
+        P.axes[i] = { id = a[1], dir = dir, from = vadd(h.pos, vmul(dir, ARROW_FROM * s)), tip = vadd(h.pos, vmul(dir, ARROW_TO * s)) }
     end
     if h.frame and h.turn then
         local F = frameAxes(h.frame)
-        for i, a in ipairs(AXES) do P.rings[#P.rings + 1] = { id = "r" .. a[1], n = F[i], pts = ringPts(h.pos, F[i], L * 0.7), color = a[3] } end
-        P.front = vadd(h.pos, vmul(F[1], L * 0.5))
+        local c = vsub(cam, h.pos)
+        for i, a in ipairs(AXES) do
+            -- (of each ring the game shows the quarter nearest the camera, between the other two axes)
+            local u, w = F[i % 3 + 1], F[(i + 1) % 3 + 1]
+            if vdot(u, c) < 0 then u = vmul(u, -1) end
+            if vdot(w, c) < 0 then w = vmul(w, -1) end
+            local pts = {}
+            for k = 0, RING_SEG do
+                local t = k / RING_SEG * math.pi / 2
+                pts[#pts + 1] = vadd(h.pos, vmul(vadd(vmul(u, math.cos(t)), vmul(w, math.sin(t))), RING * s))
+            end
+            P.rings[i] = { id = "r" .. a[1], n = F[i], pts = pts }
+        end
+        P.front = vadd(h.pos, vmul(F[1], ARROW_TO * s))
     end
     return P
 end
@@ -108,18 +123,25 @@ end
 local function pick(pc, h, P, mx, my)
     local cx, cy = screen(pc, h.pos)
     if not cx then return nil end
-    if math.sqrt((mx - cx) ^ 2 + (my - cy) ^ 2) < 11 then return "free" end
-    local best, bd = nil, 9
+    local _, _, up = M.axes(pc.PlayerCameraManager:GetCameraRotation())
+    -- (a size in the level at the handle, in pixels on the screen)
+    local function px(r)
+        local x, y = screen(pc, vadd(h.pos, vmul(up, r * P.s)))
+        return x and math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) or 0
+    end
+    if math.sqrt((mx - cx) ^ 2 + (my - cy) ^ 2) < math.max(11, px(BALL)) then return "free" end
+    local best, bd = nil, math.max(9, px(ARROW_R) + 2)
     for _, a in ipairs(P.axes) do
+        local fx, fy = screen(pc, a.from)
         local tx, ty = screen(pc, a.tip)
-        if tx then local d = segDist(mx, my, cx, cy, tx, ty); if d < bd then best, bd = a.id, d end end
+        if fx and tx then local d = segDist(mx, my, fx, fy, tx, ty); if d < bd then best, bd = a.id, d end end
     end
     for _, r in ipairs(P.rings) do
-        local px, py
+        local qx, qy
         for _, q in ipairs(r.pts) do
             local x, y = screen(pc, q)
-            if x and px then local d = segDist(mx, my, px, py, x, y); if d < bd then best, bd = r.id, d end end
-            px, py = x, y
+            if x and qx then local d = segDist(mx, my, qx, qy, x, y); if d < bd then best, bd = r.id, d end end
+            qx, qy = x, y
         end
     end
     return best
@@ -172,37 +194,85 @@ local function dragTo(pc, h, mx, my)
     G.changed = true
 end
 
-local function marks(pc, h, P, out)
-    local function dot(key, p, col, size) out[#out + 1] = { key = "gz" .. key, pos = p, color = col, size = size, kind = "dot" } end
-    local function line(key, a, b, col, size) out[#out + 1] = { key = "gz" .. key, a = a, b = b, color = col, size = size, kind = "line" } end
-    local hot = (G.drag and G.drag.part) or G.hover
-    for _, a in ipairs(P.axes) do
-        local c = hot == a.id and HOT or a.color
-        line("ax" .. a.id, h.pos, a.tip, c, 4)
-        dot("at" .. a.id, a.tip, c, 11)
+-- ---------------------------------------------------------------- the game's gizmo actors in the level
+-- One moving and one turning actor per level, made when first shown; their collision off (the game's own traces
+-- never take them for its gizmo - its TransformTrace takes any B_BaseGizmo it hits). The part under the mouse or
+-- dragged is lit as the game lights its own (each part's Color and Opacity, as B_BaseGizmo's SetColor sets them).
+local A = { level = nil, on = {} }
+local function actor(which)
+    local level = U.levelKey()
+    if A.level ~= level then A = { level = level, on = {} } end   -- (another level's are gone with it)
+    local a = A[which]
+    if a and R.valid(a) then return a end
+    a = U.drawActor(which == "move" and MOVE or TURN)
+    A[which], A.on[which], A.lit = a, false, nil
+    return a
+end
+local function light(hot)
+    for which, list in pairs(PARTS) do
+        local a = A[which]
+        if a and R.valid(a) then
+            for id, names in pairs(list) do
+                local on = id == hot
+                local c = a[(on and "Selected" or "Unselected") .. GAME_AXIS[id]]
+                local o = on and a.SelectedOpacity or a.UnselectedOpacity
+                for _, n in ipairs(names) do
+                    a[n]:SetVectorParameterValueOnMaterials(FName("Color"), v3(c.R, c.G, c.B))
+                    a[n]:SetScalarParameterValueOnMaterials(FName("Opacity"), o)
+                end
+            end
+        end
     end
-    for _, r in ipairs(P.rings) do
-        local c = hot == r.id and HOT or r.color
-        for i = 2, #r.pts do line(r.id .. i, r.pts[i - 1], r.pts[i], c, 3) end
+end
+local function place(which, pos, rot, s)
+    local a = actor(which)
+    if not a then return end
+    local at = table.concat({ pos.X, pos.Y, pos.Z, rot.Pitch, rot.Yaw, rot.Roll, s }, " ")
+    if A[which .. "At"] ~= at then
+        A[which .. "At"] = at
+        a:K2_TeleportTo(pos, rot)
+        a:SetActorScale3D(v3(s, s, s))
     end
-    if P.front then line("front", h.pos, P.front, WHITE, 4); dot("fronttip", P.front, WHITE, 8) end
-    dot("mid", h.pos, hot == "free" and HOT or WHITE, 14)
+    if not A.on[which] then A.on[which] = true; a:SetActorHiddenInGame(false) end
+end
+local function hideOne(which)
+    if A.level ~= U.levelKey() or not A.on[which] then return end
+    A.on[which] = false
+    if R.valid(A[which]) then A[which]:SetActorHiddenInGame(true) end
+end
+local function hide() hideOne("move"); hideOne("turn") end
+local function draw(h, P, hot)
+    place("move", h.pos, h.axes or ZERO, P.s)
+    if P.front then place("turn", h.pos, h.frame, P.s) else hideOne("turn") end
+    if A.lit ~= (hot or "") then A.lit = hot or ""; light(hot) end
 end
 
--- every frame. handles: list (see top); pressed: left mouse on the mod's shield (nil: no shield).
+-- the marks with the gizmo: the front of a handle that turns, and the other handles' dots
+local function marks(h, P, handles, out)
+    if P and P.front then
+        out[#out + 1] = { key = "gzfront", a = h.pos, b = P.front, color = WHITE, size = 3, kind = "line" }
+        out[#out + 1] = { key = "gzfronttip", pos = P.front, color = WHITE, size = 7, kind = "dot" }
+    end
+    for _, o in ipairs(handles) do   -- (small dots so they look clickable)
+        if not h or o.id ~= h.id then out[#out + 1] = { key = "gzo" .. o.id, pos = o.pos, color = GREY, size = 9, kind = "dot" } end
+    end
+end
+
+-- every frame step. handles: list (see top); pressed: the press in the level is the editors' (WorldKit's).
 -- returns: marks to draw, consumed (the click was the gizmo's), finished (a drag / set just ended)
 local function update(pc, handles, pressed)
     local out = {}
     local byId = {}
-    for _, h in ipairs(handles or {}) do byId[h.id] = h end
+    for _, h in ipairs(handles) do byId[h.id] = h end
     if G.active and not byId[G.active] then G.active = nil end
-    -- (put away by its panel's x - user 11-21: no point is picked until a dot is clicked)
-    if not G.active and not G.off and handles and handles[1] then G.active = handles[1].id end
+    if not G.active and not G.off and handles[1] then G.active = handles[1].id end
     local h = G.active and byId[G.active]
     if G.drag and h and G.drag.id == h.id and G.drag.pos then h.pos = G.drag.pos end
     -- (its handle gone during a drag: the drag ends as a drag ends - its handle told, the change finished;
     -- audit 11-20, it was dropped silently and the next drag reported this one's change)
     if not h then
+        hide()
+        G.hover = nil
         local finished = false
         if G.drag then
             finished, G.changed = G.changed, false
@@ -210,18 +280,23 @@ local function update(pc, handles, pressed)
             G.drag = nil
             if old and old.done then old.done() end
         end
-        -- (put away: a click on a point's dot picks it again)
+        -- (put away: the points stay dots, a click on one picks it again)
         local consumed = false
-        if G.off and handles then
+        G.near = nil
+        if G.off and handles[1] then
             local mx, my = mousePx(pc)
-            G.near = nil
             for _, o in ipairs(handles) do
                 local x, y = screen(pc, o.pos)
-                if mx and x and math.sqrt((mx - x) ^ 2 + (my - y) ^ 2) < 12 then G.near = o.id end
+                if x and math.sqrt((mx - x) ^ 2 + (my - y) ^ 2) < 12 then G.near = o.id end
             end
-            if pressed == true and not G.wasDown and G.near then G.active, G.off, consumed = G.near, false, true end
+            if pressed == true and not G.wasDown and G.near then
+                G.active, consumed = G.near, true
+                G.off = false
+                Core.state("WorldKit", "Gizmo", "back - a point's dot was clicked")
+            end
         end
         G.wasDown = pressed == true
+        marks(nil, nil, handles, out)
         return out, consumed, finished
     end
     local mx, my = mousePx(pc)
@@ -230,23 +305,23 @@ local function update(pc, handles, pressed)
     local down = pressed == true
     if G.drag then
         consumed = true
-        if down and mx then
+        if down then
             dragTo(pc, h, mx, my)
             G.drag.pos = h.pos
             P = parts(pc, h)
-        elseif not down then
+        else
             G.drag = nil; finished = G.changed; G.changed = false
             if h.done then h.done() end
         end
     else
-        G.hover = mx and pick(pc, h, P, mx, my) or nil
+        G.hover = pick(pc, h, P, mx, my)
         -- (another handle's dot under the mouse: a click picks it)
         G.near = nil
         for _, o in ipairs(handles) do
             local x, y = screen(pc, o.pos)
-            if mx and x and o.id ~= G.active and math.sqrt((mx - x) ^ 2 + (my - y) ^ 2) < 12 then G.near = o.id end
+            if x and o.id ~= G.active and math.sqrt((mx - x) ^ 2 + (my - y) ^ 2) < 12 then G.near = o.id end
         end
-        if down and not G.wasDown and mx then
+        if down and not G.wasDown then
             if G.hover then
                 G.drag = startDrag(pc, h, P, G.hover, mx, my)
                 if G.drag then G.drag.handle = h end
@@ -270,20 +345,32 @@ local function update(pc, handles, pressed)
         end
     end
     G.wasDown = down
-    marks(pc, h, P, out)
-    for _, o in ipairs(handles) do   -- the other handles: small rings round their dots so they look clickable
-        if o.id ~= G.active then out[#out + 1] = { key = "gzo" .. o.id, pos = o.pos, color = GREY, size = 9, kind = "dot" } end
-    end
+    draw(h, P, (G.drag and G.drag.part) or G.hover)
+    marks(h, P, handles, out)
     return out, consumed, finished
 end
 
+-- A new level: nothing picked or held (its actors went with the old level).
 local function reset() G.active, G.drag, G.hover, G.near, G.wasDown, G.off = nil, nil, nil, nil, false, false end
--- Put the gizmo away: no point picked, none moves, until a point's dot is clicked (its panel's x, user 11-21).
-local function dismiss() G.active, G.drag, G.hover, G.near, G.off = nil, nil, nil, nil, true end
+-- Put the gizmo away (its panel's x, user 11-21): no point picked, none moves; the points stay dots.
+local function dismiss()
+    G.active, G.drag, G.hover, G.near, G.off = nil, nil, nil, nil, true
+    hide()
+    Core.state("WorldKit", "Gizmo", "put away")
+end
+-- Bring it back: the editor tells when what the points belong to changed - another selection, another tool or page
+-- (TODO 309, user 22.11: after its x it never came back - the set was compared by a key taken only while points
+-- showed, so the same selection or tool again, after a time without points, kept it away).
+local function back(why)
+    if not G.off then return end
+    G.off = false
+    Core.state("WorldKit", "Gizmo", "back - " .. why)
+end
 local function dragging() return G.drag ~= nil end
 -- Whether a click in the level now is the gizmo's (a handle part or another handle's dot under the
 -- mouse, a drag on, or "click in the level moves the point" with a point picked).
 local function wants() return G.drag ~= nil or G.hover ~= nil or G.near ~= nil or (G.active ~= nil and opts.click()) end
-return { update = update, reset = reset, dismiss = dismiss, dismissed = function() return G.off end, dragging = dragging, wants = wants, active = function() return G.active end }
+return { update = update, hide = hide, reset = reset, dismiss = dismiss, back = back, dismissed = function() return G.off end,
+    dragging = dragging, wants = wants, active = function() return G.active end }
 end
 end

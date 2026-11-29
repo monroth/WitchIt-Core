@@ -1,14 +1,14 @@
 -- The map a match plays: the ONE writer of the match options' choice (the official map or the saved
--- layout on its level, and their flags) and of the map the game opens. Everything else asks Core
--- (C.catalog.choose / unpick / keep_pick / opening / register); install/owners.py refuses any other writer.
+-- layout on its level, and their flags) and of the map the game opens. Everything else asks MapKit
+-- (K.choose / unpick / keep_pick / opening / register); install/owners.py refuses any other writer.
 -- (user 11-20: "I load one map and another one opens" came from eight writers in five mods)
--- picked(): the saved map the player picked (Core keeps it: a game menu may clear the options' flag);
+-- picked(): the saved map the player picked (MapKit keeps it: a game menu may clear the options' flag);
 -- remember(file or nil) sets it - choose does, so the two never part (audit 11-20).
 return function(K,C,picked,remember)
-    local MAP_FILE,LAYOUT_FILE=C.MAP.file,C.LAYOUT.file
+    local MAP_FILE,LAYOUT_FILE=K.MAP.file,K.LAYOUT.file
     local function text(v) return v and (type(v)=='string' and v or v:ToString()) or '' end
     function K.choose(options,map,layout,file)
-        C.state('Core','Chosen map',('%s%s'):format(layout and 'saved map ' or 'official map ',layout and text(layout[LAYOUT_FILE]) or file or tostring(map and text(map[MAP_FILE]) or '?')))
+        C.state('MapKit','Chosen map',('%s%s'):format(layout and 'saved map ' or 'official map ',layout and text(layout[LAYOUT_FILE]) or file or tostring(map and text(map[MAP_FILE]) or '?')))
         options.MapData=map
         if file then options.MapData[MAP_FILE]=FName(file) end
         if layout then options.LayoutData=layout end

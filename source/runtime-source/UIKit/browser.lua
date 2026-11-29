@@ -15,7 +15,7 @@ return function(R, C, U, I)
         local local_versions, lines, compatible = {}, {}, true
         for _, package in ipairs(mods.status().packages) do
             local wire = mods.wires[package.id]
-            if wire and package.enabled then local_versions[wire] = package.version end
+            if wire then local_versions[wire] = package.version end
         end
         -- The mods the host requires in its session (user 11-21: only those - a mod of this player's the host does
         -- not have plays as on a vanilla server here, nothing to show).
@@ -58,21 +58,57 @@ return function(R, C, U, I)
             widget.SelectServer:SetIsEnabled(widget:Get_SelectServer_bIsEnabled_0());record.overridden=false
         end
     end
+    -- A modded server's name in every tab of the list, for a player with mods (user 29.11): green - this game has
+    -- the mods its host needs; yellow - some differ, all can be downloaded; red - some cannot (or its advert cannot
+    -- be read). The host's sources are read once per advert (C.mods.prepare_host), as a server is chosen.
+    local COLOURS={green={R=.45,G=1,B=.45,A=1},yellow={R=1,G=.85,B=.3,A=1},red={R=1,G=.3,B=.3,A=1}}
+    local verdicts={}   -- advert text -> 'green' | 'yellow' | 'red' | 'reading'
+    local refresh_rows
+    local function name_text(widget,name)
+        local text,panel=I.object('/Script/UMG.TextBlock'),I.object('/Script/UMG.PanelWidget')
+        local function walk(w)
+            if w:IsA(text) then return I.string(w:GetText())==name and w or nil end
+            if w:IsA(panel) then for _,child in ipairs(I.values(w:GetAllChildren())) do local found=walk(child);if found then return found end end end
+        end
+        return walk(widget.WidgetTree.RootWidget)
+    end
+    local function verdict(data)
+        local host,present=advertisement(data)
+        if not present then return nil end
+        if not host then return 'red' end
+        local key=I.string(data.ExtraSettings:Find(FName('WitchItModpack')):get().Data.AsString)
+        if not verdicts[key] then
+            local _,compatible=describe(host)
+            verdicts[key]=compatible and 'green' or 'reading'
+            if not compatible then
+                mods.prepare_host(host,function(prepared)
+                    verdicts[key]=next(prepared.blocked)~=nil and 'red' or 'yellow'
+                    refresh_rows()
+                end)
+            end
+        end
+        return verdicts[key]
+    end
+    local function paint(record)
+        local widget=record.widget;local data=widget.ServerRowDataObject
+        if not (R.valid(data) and widget.WidgetTree) then return end
+        local text=name_text(widget,I.string(data:GetServerName()))
+        if record.text and R.valid(record.text) and (not text or I.id(text)~=I.id(record.text)) then record.text:SetColorAndOpacity(record.plain) end
+        if not text then record.text=nil;return end
+        if not (record.text and I.id(record.text)==I.id(text)) then record.text,record.plain=text,text.ColorAndOpacity end
+        local colour=COLOURS[verdict(data) or '']
+        text:SetColorAndOpacity(colour and {SpecifiedColor=colour,ColorUseRule=0} or record.plain)
+    end
     -- The list's rows are pooled widgets the game may also drop without releasing them: a row gone
     -- is forgotten here.
-    local function refresh_rows()
+    function refresh_rows()
         for id,record in pairs(rowViews)do
-            if R.valid(record.widget) then enable_row(record) else rowViews[id]=nil end
+            if R.valid(record.widget) then enable_row(record);paint(record) else rowViews[id]=nil end
         end
     end
     R.post(row..':SetWidgetValues',function(widget)
         local record=rowViews[I.id(widget)] or {widget=widget}
-        rowViews[I.id(widget)]=record;enable_row(record)
-    end)
-    -- In the Modded tab every server is modded: names go without the mark.
-    R.post(row..':GetServerName',function(widget)
-        local state=row_state(widget)
-        if state and state.modded then return FText(mods.clean_name(I.string(widget.ServerRowDataObject:GetServerName()))) end
+        rowViews[I.id(widget)]=record;enable_row(record);paint(record)
     end)
     R.post(row..':BP_OnEntryReleased',function(widget)
         local record=rowViews[I.id(widget)]
@@ -80,12 +116,12 @@ return function(R, C, U, I)
         rowViews[I.id(widget)]=nil
     end)
     R.pre('/Script/UMG.UserWidget:Destruct',function(widget)rowViews[I.id(widget)]=nil end)
-    I.resets[#I.resets+1]=function()rowViews={}end
+    I.resets[#I.resets+1]=function()rowViews,verdicts={},{}end
     local function join(state)
         local data, gi = state.selected, I.object('/Script/Engine.Default__GameplayStatics'):GetGameInstance(state.screen)
         local entries, key = data.ExtraSettings, FName('IsPasswordProtected')
         local locked = entries:Contains(key) and entries:Find(key):get().Data.AsBool
-        R.log('UIKit', 'Join %s: %s', mods.clean_name(I.string(data:GetServerName())), locked and 'asking the password' or 'joining')
+        R.log('UIKit', 'Join %s: %s', I.string(data:GetServerName()), locked and 'asking the password' or 'joining')
         state.notice(locked and '' or 'Joining…')
         if locked then gi.MenuUIManager:ShowPasswordDialog(data.OnlineSession)
         else gi:JoinFromServerList(data.OnlineSession) end
@@ -155,11 +191,11 @@ return function(R, C, U, I)
     end
     local function choose(state, data)
         local host = advertisement(data)
-        if host then host.name = mods.clean_name(I.string(data:GetServerName())) end
+        if host then host.name = I.string(data:GetServerName()) end
         state.selected, state.host = data, host
         R.log('UIKit', 'Server selected: %s (%s)', tostring(host and host.name), host and 'modpack advert read' or 'no readable modpack advert')
         -- (each mod a white line "name version"; a red one, the host's version and yours, where they differ)
-        local rows, compatible = {{text = mods.clean_name(I.string(data:GetServerName()))}, {text = ''}}, false
+        local rows, compatible = {{text = I.string(data:GetServerName())}, {text = ''}}, false
         if host then
             local lines
             lines, compatible = describe(host)
@@ -191,7 +227,7 @@ return function(R, C, U, I)
         -- Back after a restart for a server's mods: join it as soon as the list has it.
         if state.joining then
             for _, data in ipairs(I.values(state.screen.FoundServers)) do
-                if mods.clean_name(I.string(data:GetServerName())) == state.joining.name then
+                if I.string(data:GetServerName()) == state.joining.name then
                     state.joining = nil
                     C.mods.take_join()
                     choose(state, data)
@@ -368,7 +404,7 @@ return function(R, C, U, I)
             if not compatible then
                 -- (the host's mods offered at once, as the Modded tab's Join does - user 11-21: here only a list came)
                 R.log('UIKit', 'Join: mods differ from the host\'s - offering its mods')
-                host.name = mods.clean_name(I.string(data:GetServerName()))
+                host.name = I.string(data:GetServerName())
                 I.offer_host_mods(host, function(t) if t ~= '' then R.log('UIKit', 'Join: %s', t) end end, {name = host.name, menu = C.mods.menu()})
                 return true
             end

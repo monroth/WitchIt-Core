@@ -1,12 +1,16 @@
 -- The session mode decision: one function, every case a package scope relies on. A mod's mode is
 -- the mode module that says the session plays it.
 local modeOf=dofile('candidate/runtime-source/Core/mode.lua')
+local game=dofile('review-tests/reflection/game.lua')
+local STATES={B_GameState_C='/Game/Blueprints/Core/B_GameState.B_GameState_C',
+ B_ObjectiveGameState_C='/Game/Blueprints/Gamemodes/ObjectiveMode/B_ObjectiveGameState.B_ObjectiveGameState_C',
+ B_CreativeGameState_C='/Game/Blueprints/Gamemodes/CreativeMode/B_CreativeGameState.B_CreativeGameState_C'}
 local function state(class)
- return {GetClass=function() return {GetFName=function() return {ToString=function() return class end} end} end}
+ return game.stub(STATES[class],{GetClass=function() return game.stub('/Script/CoreUObject.Class',{GetFName=function() return {ToString=function() return class end} end}) end})
 end
 local present=true
 local modules={['mod.mode']={plays=function(s) return s.gs:GetClass():GetFName():ToString()=='B_ObjectiveGameState_C' end}}
-local map={modes=function() return present and {'mod.mode'} or {} end,spec=function(id) return modules[id] end}
+local map={ids=function() return present and {'mod.mode'} or {} end,spec=function(id) return modules[id] end}
 local objective=state('B_ObjectiveGameState_C')
 local function session(fields)
  local s={role='host',is_vanilla_session=false,is_creative=false,gs=objective,mode_id='B_ObjectiveGameMode_C'}

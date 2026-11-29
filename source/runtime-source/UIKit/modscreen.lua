@@ -24,10 +24,7 @@ return function(R, C, U, I)
                 for id, why in pairs(failures) do U.text(body, {text = R.mod_name(id)..' stopped: '..why, note = true}) end
             else U.text(body, {text = 'No mod failed this launch.', note = true}) end
             local tools = U.flow(body)
-            U.button(tools, {label = 'Save logs for a report', on_click = function()
-                R.log('UIKit', 'Saving logs for a report')
-                U.message('Bug report', 'Logs saved to:\n'..C.save_report()..'\n\nTell us what you saw and attach this file.')
-            end})
+            U.button(tools, {label = 'Save report', on_click = U.save_report})
             U.button(tools, {label = 'Open the mods folder', on_click = function() R.log('UIKit', 'Opening the mods folder'); os.execute('start "" "ue4ss\\Mods"') end})
             U.button(tools, {label = 'Open the logs folder', on_click = function() R.log('UIKit', 'Opening the logs folder'); os.execute('start "" "ue4ss"') end})
         end)

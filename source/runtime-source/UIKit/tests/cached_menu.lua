@@ -1,7 +1,21 @@
 -- Real package world_end and widget ownership, with MenuUIManager's cached screens.
 local original_dofile=dofile
+local game=dofile('review-tests/reflection/game.lua')
+-- What a node stands for: the game's screens and cooked buttons (Blueprint widgets), panels, texts and buttons of the engine.
+local WIDGETS={'/Script/UMG.UserWidget','/Script/UMG.PanelWidget','/Script/UMG.TextBlock','/Script/UMG.Button',
+    '/Game/UserInterface/UIElements/WB_TabButton.WB_TabButton_C'}
+local KNOWN={['/Game/UserInterface/Play/WB_Custommatch.WB_Custommatch_C']=true,
+    ['/Game/UserInterface/CreativeMode/WB_CreativeIngameMenu.WB_CreativeIngameMenu_C']=true,
+    ['/Game/UserInterface/WB_IngameMenu.WB_IngameMenu_C']=true,['/Game/UserInterface/WB_MainMenu.WB_MainMenu_C']=true}
+local function as_screen(path,t)
+    if not KNOWN[path] then return t end
+    local list={table.unpack(WIDGETS)}
+    list[#list+1]=path
+    return game.stub(list,t)
+end
+local SLOTS={'/Script/UMG.VerticalBoxSlot','/Script/UMG.HorizontalBoxSlot'}
 local hooks,events,I={},{},nil
-local R={log=function() end,native={on_save=function()end,on_input=function()end,load_asset=function(path)return path end}}
+local R={log=function() end,asset=function(path)return path end,native={on_save=function()end,on_input=function()end}}
 local V=dofile('candidate/runtime-source/WitchItRuntime/Scripts/values.lua');R.values,R.text=V.values,V.text
 function R.post(path,fn) hooks[path]=hooks[path] or {};table.insert(hooks[path],fn) end
 function R.pre(path,fn) hooks['pre:'..path]=hooks['pre:'..path] or {};table.insert(hooks['pre:'..path],fn) end
@@ -23,7 +37,7 @@ local function node(kind,name,outer)
     end
     function w:GetAddress()return self.id end
     function w:GetFName()return self.name end
-    function w:GetClass()return {GetFName=function()return self.kind end}end
+    function w:GetClass()return game.stub('/Script/CoreUObject.Class',{GetFName=function()return self.kind end})end
     function w:IsA(class)return class=='/Script/UMG.UserWidget' and self.kind=='screen' end
     function w:GetOuter()return self.outer end
     function w:GetParent()return self.parent end
@@ -37,6 +51,7 @@ local function node(kind,name,outer)
         function child.Slot:SetSize(value)self.Size=value end
         function child.Slot:SetHorizontalAlignment()end
         function child.Slot:SetVerticalAlignment()end
+        game.stub(SLOTS,child.Slot)
     end
     function w:RemoveFromParent()
         for i,child in ipairs(self.parent.children)do
@@ -52,18 +67,18 @@ local function node(kind,name,outer)
     function w:SetNavigationRuleExplicit(direction,target)self.nav[direction]=target end
     function w:SetAutoWrapText()end
     function w:SetText(value)self.text=value end
-    return w
+    return game.stub(WIDGETS,w)
 end
 FName=function(value)return value end
 FText=function(value)return value end
 StaticConstructObject=function(kind,outer,name)return node(kind,name,outer)end
 StaticFindObject=function(path)
     if path=='/Script/UMG.Default__WidgetBlueprintLibrary' then
-        return {Create=function(_,screen)
+        return game.stub('/Script/UMG.WidgetBlueprintLibrary',{Create=function(_,screen)
             local button=node('WB_Button_C',nil,screen)
             button.Label=node('text');button.ButtonRef=node('button')
             return button
-        end}
+        end})
     end
     return path
 end
@@ -82,7 +97,7 @@ local cases={
 }
 local clicked
 for _,case in ipairs(cases)do
-    local screen=node('screen');screen.WidgetTree={IsA=function() return false end,GetOuter=function() return screen end}   -- (as the game's: its outer is the screen)
+    local screen=node('screen');screen.WidgetTree=game.stub('/Script/UMG.WidgetTree',{IsA=function() return false end,GetOuter=function() return screen end})   -- (as the game's: its outer is the screen)
     local parent=node('panel',nil,screen)
     if not case[4] then
         case.back=node('native',nil,screen);case.back.Text='Back';parent:AddChild(case.back)
@@ -92,6 +107,7 @@ for _,case in ipairs(cases)do
     screen[case[2]]=anchor
     if case[4] then parent:AddChild(node('native',nil,screen)) end
     case.screen,case.parent=screen,parent
+    as_screen(case[1],screen)   -- (the screen's own button)
     case.native_count=#parent.children
     U.menu_entry(case[1],case[2],case[3],function(origin)clicked=origin end)
     emit(case[1]..':Construct',screen)
@@ -104,7 +120,7 @@ for cycle=1,3 do
     assert(next(I.screens)~=nil,'Cached menu screens keep their UIKit state across world teardown')
     for _,case in ipairs(cases)do
         local screen,parent=case.screen,case.parent
-        local wrapper=setmetatable({},{__index=screen})
+        local wrapper=as_screen(case[1],setmetatable({},{__index=screen}))
         emit(case[1]..':Construct',wrapper)
         emit(case[1]..':Construct',wrapper)
         assert(#parent.children==case.native_count+1,'Cached Construct after world_end must reuse the sole menu row')

@@ -3,6 +3,13 @@
 -- several; a slot click waits for a key; a modifier let go alone is the chord; Delete empties a
 -- slot; Esc leaves it; a refusal shows on its line, between the two shortcuts.
 FText=function(s) return s end;FName=function(s) return s end
+local game=dofile('review-tests/reflection/game.lua')
+local KEY_BUTTON='/Game/UserInterface/UIElements/WB_KeyBindingButton.WB_KeyBindingButton_C'
+-- What a widget stands for: the engine's panels, texts, fields, pictures and the key list's own Blueprint widgets.
+local WIDGETS={'/Script/UMG.UserWidget','/Script/UMG.PanelWidget','/Script/UMG.TextBlock','/Script/UMG.Button',
+    '/Script/UMG.EditableTextBox','/Script/UMG.SizeBox','/Script/UMG.Image','/Script/UMG.Border','/Script/UMG.GridPanel',
+    '/Script/UMG.ComboBoxString','/Game/UserInterface/Settings/WB_KeyBinding.WB_KeyBinding_C',KEY_BUTTON}
+local SLOTS={'/Script/UMG.GridSlot','/Script/UMG.UniformGridSlot','/Script/UMG.HorizontalBoxSlot'}
 local hooks,pre,frames,input,capture={}, {}, {}, nil, nil
 local chords,refuse,down,conflicts={},nil,{},{}
 local rows={
@@ -14,7 +21,7 @@ local rows={
 local R={log=function() end,codes={LEFT_MOUSE=1,RIGHT_MOUSE=2,SHIFT=16,CTRL=17,ALT=18,ENTER=13,ESCAPE=27,DELETE=46},valid=function(v) return v end,
     post=function(path,fn) hooks[path]=fn end,pre=function(path,fn) pre[path]=fn end,on=function() end,
     next_frame=function(fn) frames[#frames+1]=fn end,
-    native={on_input=function(fn) input=fn end,load_asset=function(p) return p end,key_down=function(code) return down[code] end},
+    asset=function(p) return p end,native={on_input=function(fn) input=fn end,key_down=function(code) return down[code] end},
     hotkeys=function() return rows end,
     capture_hotkey=function(fn) capture=fn;return function() if capture==fn then capture=nil end end end,
     chord=function(code,mask) if code==162 then return 'Ctrl' end;return (mask==2 and 'Ctrl+' or '')..string.char(code) end,
@@ -45,28 +52,34 @@ local function widget(kind)
     function w:ClearChildren() self.children={} end
     function w:SetWidthOverride(v) self.WidthOverride=v end
     function w:GetVisibility() return self.visibility or 0 end
-    w.Slot={SetRow=function(s,r) s.Row=r end,SetColumn=function(s,c) s.Column=c end,
-        SetHorizontalAlignment=function(s,v) s.h=v end,SetVerticalAlignment=function(s,v) s.v=v end,SetPadding=function(s,p) s.p=p end}
-    return w
+    w.Slot=game.stub(SLOTS,{SetRow=function(s,r) s.Row=r end,SetColumn=function(s,c) s.Column=c end,
+        SetHorizontalAlignment=function(s,v) s.h=v end,SetVerticalAlignment=function(s,v) s.v=v end,SetPadding=function(s,p) s.p=p end})
+    return game.stub(WIDGETS,w)
+end
+-- A key slot of the game's list (WB_KeyBindingButton), with its Button, a widget of the Blueprint's tree.
+local function key_button(t)
+    t.Button=widget('button')
+    return game.stub(KEY_BUTTON,t)
 end
 local grid=widget('grid')
 -- The game's rows: two columns; three rows end at row 1, left.
 local gameNames,gameKeys={'Jump','Crouch','Taunt 1'},{'SpaceBar','C','One'}
 for i=1,3 do
     local row=widget('game row');grid.children[i]=row;row.Slot.Row=(i-1)//2;row.Slot.Column=(i-1)%2
-    row.BindingName={GetText=function() return gameNames[i] end}
-    row.Binding_0={icon={BoundKey={KeyName=gameKeys[i]}},Button=widget('button')};row.Binding_1={icon={BoundKey={KeyName='None'}},Button=widget('button')}
+    row.BindingName=game.stub('/Script/UMG.TextBlock',{GetText=function() return gameNames[i] end})
+    row.Binding_0=key_button({icon={BoundKey={KeyName=gameKeys[i]}}});row.Binding_1=key_button({icon={BoundKey={KeyName='None'}}})
 end
 function widget_visibility(w) return w.visibility end
 function grid:GetChildrenCount() return #self.children end
 function grid:GetChildAt(i) return self.children[i+1] end
+game.stub(WIDGETS,grid)
 StaticConstructObject=function() return widget('parts') end
 local search,kindChoice
 local U={text=function(parent,o) local t=widget('text');parent:AddChild(t);t.text=o.text;t.heading=o.heading;t.note=o.note;return t end,
     input=function(parent,o) search=o;local frame=widget('frame');parent:AddChild(frame);return widget('field'),function() end,frame end,
     combo=function(parent,o) kindChoice=o;return widget('combo') end,fill=function(w) return w end}
 local screens={}
-local I={object=function(p) return p end,id=function(w) return w end,owner=function() return {screen={WidgetTree={}}} end,
+local I={object=function(p) return p end,clear=function(w) w:ClearChildren() end,id=function(w) return w end,owner=function() return {screen={WidgetTree=game.stub('/Script/UMG.WidgetTree',{})}} end,
     string=function(v) return v end,screens=screens,
     state=function(w) screens[w]=screens[w] or {screen=w};return screens[w] end,
     slot_values=function(slot) return {v=slot.v} end,slot_apply=function(slot,v) slot.v=v.v end,
@@ -78,7 +91,8 @@ local I={object=function(p) return p end,id=function(w) return w end,owner=funct
             function made.BindingName:GetParent() return line end;made.line=line
             for i=0,1 do
                 local size=widget('size');size.WidthOverride=46
-                made['Binding_'..i]={Button=widget('button'),WaitForInputFrame=widget('frame'),icon=widget('icon'),WidgetTree={RootWidget=size}}
+                made['Binding_'..i]=key_button({WaitForInputFrame=widget('frame'),icon=widget('icon'),
+                    WidgetTree=game.stub('/Script/UMG.WidgetTree',{RootWidget=size})})
             end
         end
         return made
@@ -88,7 +102,7 @@ R.call=function(f,...) return f(...) end
 R.native.widget_rect=function() return {left=0,top=0,right=10,bottom=10} end
 dofile('candidate/runtime-source/UIKit/mouse.lua')(R,{session=function() return {pc={}} end},U,I)
 dofile('candidate/runtime-source/UIKit/keybindings.lua')(R,{},U,I)
-local list={KeyBindingsGrid=grid}
+local list=game.stub('/Game/UserInterface/Settings/WB_KeyBindingList.WB_KeyBindingList_C',{KeyBindingsGrid=grid})
 hooks['/Game/UserInterface/Settings/WB_KeyBindingList.WB_KeyBindingList_C:InitializeBindingWidgets'](list)
 
 local mine={};for i=4,#grid.children do mine[#mine+1]=grid.children[i] end
@@ -145,6 +159,7 @@ local column=widget('column');local back=widget('back');column:AddChild(back)
 function back:RemoveFromParent() for i,c in ipairs(column.children) do if c==back then table.remove(column.children,i) end end end
 function back:GetParent() return column end
 screen.Button_Back=back
+game.stub(WIDGETS,back);game.stub('/Game/UserInterface/Settings/WB_KeyBindings.WB_KeyBindings_C',screen)
 hooks['/Game/UserInterface/Settings/WB_KeyBindings.WB_KeyBindings_C:Construct'](screen)
 local bar=column.children[1]
 assert(bar.children[1]==back and bar.children[2].kind=='frame' and bar.children[3].kind=='SizeBox','Back, the search, then what it searches by')

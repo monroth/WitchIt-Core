@@ -102,10 +102,10 @@ return function(R, C, U, I)
     -- A slot shows its chord: a game key picture per key, the slot as wide as they need.
     local function caption(slot, chord)
         slot.shown = chord
-        slot.parts:ClearChildren()
+        I.clear(slot.parts)
         local keys = R.chord_keys(chord) or {}
         for i, key in ipairs(keys) do
-            local icon = i == #keys and slot.icon or I.cooked(slot.parts, 'WB_ControllerIcon', R.native.load_asset(I.KEY_ICON))
+            local icon = i == #keys and slot.icon or I.cooked(slot.parts, 'WB_ControllerIcon', R.asset(I.KEY_ICON))
             if icon == slot.icon then slot.parts:AddChild(icon) end
             icon:SetBoundKey({KeyName = FName(key)})
         end
@@ -199,7 +199,7 @@ return function(R, C, U, I)
         for _, key in ipairs(rows) do
             if key.mod ~= mod then mod, group = key.mod, nil; heading(mod) end
             if key.game and group ~= 'game' then group = 'game'; heading("Game's own keys", true, 'game') end
-            local shortcut = placed(I.cooked(grid, 'WB_KeyBinding', R.native.load_asset(ROW)))
+            local shortcut = placed(I.cooked(grid, 'WB_KeyBinding', R.asset(ROW)))
             local id = key.id
             entries[#entries + 1] = {widget = shortcut, visibility = shortcut:GetVisibility(), mod = mod, name = key.label,
                 group = key.game and 'game' or nil, keys = function() return chords(id) end}
