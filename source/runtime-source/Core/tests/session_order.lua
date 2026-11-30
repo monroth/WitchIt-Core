@@ -197,6 +197,6 @@ local partial;partial=load('candidate/runtime-source/Core/mods.lua')(R,C,T,funct
 -- Only the loaded mods say when they are needed: here Match Rules ++.
 R.test_owner='MatchRulesPlusPlus';partial.require(function() return true end)
 local out={Settings=map()};hooks['pre'..SESSION..'OnlineSessionSubsystemCreateSession:CreateSession']({},gi,{},'name',out)
-assert(not policy and J.encode(partial.identity.required)==J.encode({matchrulesplusplus='0.6.0'}),'Only installed public gameplay packages that say so are required')
+assert(not policy and J.encode(partial.identity.required)==J.encode({matchrulesplusplus='0.6.1'}),'Only installed public gameplay packages that say so are required')
 io.open=open;dofile=load
 print('Core fixed session policy, advertisements, inventory and compatibility checks passed')
