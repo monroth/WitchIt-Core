@@ -163,8 +163,11 @@ return function(R,C,K)
         for id in pairs(K.mode_needs(options)) do all[id]=true end
         return all
     end
-    -- A saved layout changes its file; the next look checks the stamps again.
-    R.on('layout_saved',function() checked,read={},{} end)
+    -- A saved layout changes its file; only that file's stamp needs re-checking (else all when unknown).
+    R.on('layout_saved',function(info)
+        local f=info and info.layout_id
+        if f and f~='' then checked[f],read[f]=nil,nil else checked,read={},{} end
+    end)
     local captured
     R.post('/Game/UserInterface/UIElements/MenuTileView/B_MenuTileViewManager.B_MenuTileViewManager_C:GetMapButtonData',
         function(_,_,_,_,_,_,out) captured=out:get() end)
@@ -297,9 +300,10 @@ return function(R,C,K)
     R.on('world_end',function() shown,dimmed={},{} end)
     -- After the game's list: rows {item or layout, name, file, on (focused), ok (compatible)}.
     -- A mode's spec.list(w,rows) may change the game's rows (Fill a Pot's official maps).
+    local pruned=false
     R.post('/Game/UserInterface/Maps/WB_MapList.WB_MapList_C:GetIndividualItemDataAndFocus',function(w,_,_,out,focus)
         local gi=StaticFindObject('/Script/Engine.Default__GameplayStatics'):GetGameInstance(w)
-        prune(gi)
+        if not pruned then pruned=true;prune(gi) end
         local options=w.NextMatchOptions
         local where=K.where(options)
         local id=where.mode

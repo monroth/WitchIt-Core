@@ -10,9 +10,17 @@ return function(R,K,codec)
         local blocks,names={},{}
         local function scan(rows)
             rows:ForEach(function(_,value)
-                local row=value:get();local bytes={}
-                row.MaterialIndices:ForEach(function(_,byte) bytes[#bytes+1]=string.char(byte:get()) end)
-                local _,records=codec.split(table.concat(bytes))
+                local row=value:get()
+                local mat=row.MaterialIndices
+                local n=mat.GetArrayNum and mat:GetArrayNum() or nil
+                local records
+                -- (any WIP1 record tail is at least 8 bytes; skip the per-byte bridge loop on plain blocks)
+                if n==nil or n>=8 then
+                    local bytes={}
+                    mat:ForEach(function(_,byte) bytes[#bytes+1]=string.char(byte:get()) end)
+                    local _,r=codec.split(table.concat(bytes))
+                    records=r
+                end
                 blocks[#blocks+1]={name=(R.text(row.PrimaryAssetId.PrimaryAssetName):gsub('_C$','')),records=records or {}}
             end)
         end

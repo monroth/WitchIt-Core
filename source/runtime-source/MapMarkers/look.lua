@@ -7,7 +7,7 @@ local dir=debug.getinfo(1,'S').source:match('^@(.+[\\/])')
 return function(R,C,M)
     dofile(dir..'hide.lua')(R,M)   -- (parts hidden on this machine: M.hide, M.show, M.hidden)
     local looks,kept={},{}   -- block address -> its look; block address -> a part its look leaves alone
-    local together,outline,helpers   -- (the kinds outlined together; the 'objects' view's hiding: below)
+    local together,outline,helpers,sync_highlight   -- (the kinds outlined together; the 'objects' view's hiding; hover/select mirror: below)
     -- A part's place: a point in the world, and its turn: yaw, pitch and roll in the world, or with
     -- no yaw the block's own turn (all three axes, as the object of a match takes it) and then the
     -- pitch and roll given.
@@ -173,6 +173,16 @@ return function(R,C,M)
             if not a then return end
             a:SetActorEnableCollision(false)
             a:K2_AttachToActor(actor,FName('None'),1,1,1,false)
+            -- (gameplay actors such as Catch Luaq / Pumpkin ghost turn on custom-depth highlight in
+            -- BeginPlay; strip gameplay highlight in the editor and follow the marker's own hover/select)
+            if editing then
+                for _,c in ipairs(M.values(a:K2_GetComponentsByClass(M.asset(PRIMITIVE)))) do
+                    if R.valid(c) and c.SetRenderCustomDepth then c:SetRenderCustomDepth(false) end
+                end
+                if R.next_frame then
+                    list.loads[#list.loads+1]=R.next_frame(function() if R.valid(actor) then sync_highlight(actor) end end)
+                end
+            end
             if editing then
                 -- (each visible mesh again on the block, unseen and fastened to the mesh, wherever it
                 -- goes: the pointer's triangles, below; a mesh with no simple shape also gets its box,
@@ -364,10 +374,44 @@ return function(R,C,M)
         local name=tostring(def.title or def.name)..(shown and ' (drawn)' or ' (hidden, nothing meets it)')
         arrived[name]=(arrived[name] or 0)+1
     end)
+    -- Mirror the marker block's editor hover / selection highlight onto its spawned look actors,
+    -- and keep gameplay custom-depth highlights off when the marker itself is not highlighted.
+    function sync_highlight(actor)
+        if not R.valid(actor) then return end
+        local look=looks[actor:GetAddress()]
+        if not look or #look.actors==0 then return end
+        local on,stencil=false,SELECTED
+        if together[look.info.kind] then
+            on,stencil=true,SELECTED
+        else
+            local ref
+            for _,row in ipairs(look.original) do if R.valid(row.part) and solid(row.part) then ref=row.part;break end end
+            if not ref then for _,p in ipairs(look) do if R.valid(p) and solid(p) then ref=p;break end end end
+            if ref and ref.bRenderCustomDepth~=nil then
+                on=ref.bRenderCustomDepth==true
+                stencil=ref.CustomDepthStencilValue or SELECTED
+            elseif actor.IsHighlighted~=nil then
+                on=actor.IsHighlighted==true
+            end
+        end
+        for _,a in ipairs(look.actors) do
+            if R.valid(a) then
+                for _,c in ipairs(M.values(a:K2_GetComponentsByClass(M.asset(PRIMITIVE)))) do
+                    if R.valid(c) and c.SetRenderCustomDepth then
+                        c:SetRenderCustomDepth(on)
+                        if on and c.SetCustomDepthStencilValue then c:SetCustomDepthStencilValue(stencil) end
+                    end
+                end
+            end
+        end
+    end
     for _,method in ipairs({'SelectForEditing','UnselectFromEditing'}) do
         M.onEditor.post('/Game/Blueprints/StaticProps/Placeable/BP_PlaceableActor.BP_PlaceableActor_C:'..method,function(actor)
-            local look=looks[actor:GetAddress()];if look then settle(look) end
+            local look=looks[actor:GetAddress()];if look then settle(look);sync_highlight(actor) end
         end)
+    end
+    for _,method in ipairs({'SetHighlight','SetHighlightChannel','RefreshHighlight'}) do
+        M.onEditor.post('/Game/Blueprints/StaticProps/Placeable/BP_PlaceableActor.BP_PlaceableActor_C:'..method,sync_highlight)
     end
     -- The editor's pointer meets the simple shapes of what is placed (a box round a sign, a hull):
     -- on a marker it meets what is seen, the shapes' triangles (both ways: a flat mesh, a rune, may

@@ -24,13 +24,15 @@ return function(R, C, U, I)
         local master = gi.MenuUIManager.MasterScreen
         if not R.valid(master) then master = nil end
         return {master = master, pc = pc, gi = gi, mode = name, cursor = pc.bShowMouseCursor, focus = focus,
-            lock = last and last.lock or 0, hide = last and last.hide or false}
+            lock = (name ~= 'IM_GameOnly' and pc.bShowMouseCursor) and 0 or (last and last.lock or 0), hide = last and last.hide or false}
     end
     function I.restore(saved)
         local library = I.object(umg)
+        -- (never drag a stale LockAlways / LockInFullscreen into a cursor-visible UI/menu mode)
+        local lock = saved.cursor and 0 or (saved.lock or 0)
         if saved.mode == 'IM_GameOnly' then library:SetInputMode_GameOnly(saved.pc, false)
-        elseif saved.mode == 'IM_GameAndUI' then library:SetInputMode_GameAndUIEx(saved.pc, saved.focus, saved.lock, saved.hide, false)
-        else library:SetInputMode_UIOnlyEx(saved.pc, saved.focus, saved.lock, false) end
+        elseif saved.mode == 'IM_GameAndUI' then library:SetInputMode_GameAndUIEx(saved.pc, saved.focus, lock, saved.hide, false)
+        else library:SetInputMode_UIOnlyEx(saved.pc, saved.focus, lock, false) end
         saved.pc.bShowMouseCursor = saved.cursor
         if saved.master then saved.master.RefreshInitialFocus = false end
         if saved.focus then saved.focus:SetUserFocus(saved.pc); saved.focus:SetKeyboardFocus() else library:SetFocusToGameViewport() end
@@ -70,7 +72,7 @@ return function(R, C, U, I)
                 showing.widget = focus
                 dialogs[I.id(focus)] = showing
             end
-            last = {focus = mode ~= 'GameOnly' and focus or nil, lock = lock or 0, hide = mode == 'GameAndUIEx' and hide or false}
+            last = {focus = mode ~= 'GameOnly' and focus or nil, lock = (mode ~= 'GameOnly' and type(lock) == 'number') and lock or 0, hide = mode == 'GameAndUIEx' and hide or false}
         end)
     end
     local function show(title, text, answer, origin)
