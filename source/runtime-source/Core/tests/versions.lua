@@ -34,6 +34,8 @@ assert(P.published('0.6.0-nightly.7','0.6.0')=='0.6.0-nightly.7','a nightly its 
 assert(P.published('0.5.0-dev.202611221530+ab12cd34','0.6.0')=='0.6.0','a record of another release is stale: the manifest')
 assert(P.published('0.6.0-dev.ab12cd34','0.6.0')=='0.6.0','a record outside the grammar: the manifest')
 assert(P.published(nil,'0.6.0')=='0.6.0','no record: the manifest')
+assert(P.published(nil,'0.6.0-nightly.7')=='0.6.0-nightly.7','a copied nightly: its manifest')
+assert(P.published(B,'0.6.0-nightly.7')=='0.6.0-nightly.7','a nightly manifest outranks a local-build record of its folder')
 -- A host on a local build of Core is a readable host, and the same build matches - also recorded on the
 -- guest's machine at another time (host + VM2 on one build).
 local F='0.6.0-dev.202611221530+0000abcd'

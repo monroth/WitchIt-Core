@@ -40,7 +40,7 @@ local info
 local state={screen=screen,modded=true,panel=widget(),tab=widget(),body=game.stub(WIDGETS,{Slot=game.stub('/Script/UMG.CanvasPanelSlot',{SetOffsets=function(self,value)self.offsets=value end})}),
  wide={},join=widget(),info=function(rows)local t={};for _,r in ipairs(rows) do t[#t+1]=(r.red and '!' or '')..r.text end;info=table.concat(t,'\n') end}
 local I={play='/Game/UserInterface/Play/',screens={[screen.id]={browser=state}},resets={},destructors={},
- id=function(v)return v.id end,values=function(v)return v end,string=function(v)return v end}
+ id=function(v)return v.id end,values=function(v)return v end,string=function(v)return v end,object=function(path)return path end}
 local kept={}
 local C={state=function() end,mods=dofile('candidate/runtime-source/Core/modpack.lua')(R.json,R.manifests),memory={keep=function(k,v) kept[k]=v end,kept=function(k) return kept[k] end}}
 C.mods.status=function() return {packages={{id='Core',enabled=true,version='5.0.0'}}} end
@@ -90,8 +90,26 @@ assert(kept.servers and kept.servers.modded==false,'the servers looked for are r
 state.modded=true;posts[path..'SetWidgetValues'](row)
 posts[path..'BP_OnEntryReleased'](row)
 assert(not row.SelectServer.enabled,'pooled row release restores the native decision')
+-- (user 04.12) A pooled row's name goes back to its own colour when released: the next server shown in it, a
+-- plain one, took the modded green as the name's own and stayed green.
+local PLAIN={SpecifiedColor={R=1,G=1,B=1,A=1}}
+local name={id=-1,ColorAndOpacity=PLAIN,shown='Server'}
+function name:IsA(class)return class=='/Script/UMG.TextBlock'end
+function name:GetText()return self.shown end
+function name:SetColorAndOpacity(c)self.ColorAndOpacity=c end
+local pooled=widget();pooled.ServerRowDataObject=data;pooled.SelectServer=widget();pooled.WidgetTree={RootWidget=name}
+function pooled:Get_SelectServer_bIsEnabled_0()return false end
+game.stub(with(ROW),pooled)
+posts[path..'SetWidgetValues'](pooled)
+assert(name.ColorAndOpacity~=PLAIN and name.ColorAndOpacity.SpecifiedColor.G==1 and name.ColorAndOpacity.SpecifiedColor.R<1,'a modded server whose mods are here: green')
+posts[path..'BP_OnEntryReleased'](pooled)
+assert(name.ColorAndOpacity==PLAIN,'a released row: the name in its own colour')
+function vanilla:GetServerName()return 'Plain'end
+name.shown='Plain';pooled.ServerRowDataObject=vanilla
+posts[path..'SetWidgetValues'](pooled)
+assert(name.ColorAndOpacity==PLAIN,'a plain server in a reused row: not green')
 row.SelectServer:SetIsEnabled(true)
 for _,reset in ipairs(I.resets)do reset()end
 posts[I.play..'WB_ServerList.WB_ServerList_C:ChangeFilter'](screen)
 assert(row.SelectServer.enabled,'world reset forgets rows without touching expired objects')
-print('PASS mid-match native browser row details, compatibility, tab exit, pooled release and world reset')
+print('PASS mid-match native browser row details, compatibility, tab exit, pooled release (its name colour too) and world reset')

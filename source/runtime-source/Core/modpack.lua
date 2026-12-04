@@ -50,10 +50,14 @@ return function(json,manifests)
         local x,y=P.version(a),P.version(b)
         return x and y and x.kind=='dev' and y.kind=='dev' and x.base==y.base and x.hash==y.hash or false
     end
-    -- The version a mod's build publishes: the updater's record of it when the grammar reads it and
-    -- it is of the manifest's release (a nightly's carries its stamp, a local build its date and
-    -- content), else the manifest's (a record left from a folder replaced by hand).
+    -- The version a mod's build publishes. A built nightly carries its whole version in its manifest
+    -- (tooling/modpack_index.py), so a folder copied by hand says the same as one the launcher installed
+    -- (user 04.12, TODO 349: Anium's copied folders said 0.41.1, the launcher's record 0.41.1-nightly.<stamp>).
+    -- A manifest with only the release: the updater's record when the grammar reads it and it is of that
+    -- release (a local build's date and content, an older nightly's stamp), else the manifest's.
     function P.published(record,manifest)
+        local own=P.version(manifest)
+        if own and own.kind~='release' then return manifest end
         local v=P.version(record)
         return v and v.base==manifest and record or manifest
     end

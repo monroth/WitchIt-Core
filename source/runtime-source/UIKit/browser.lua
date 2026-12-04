@@ -110,9 +110,12 @@ return function(R, C, U, I)
         local record=rowViews[I.id(widget)] or {widget=widget}
         rowViews[I.id(widget)]=record;enable_row(record);paint(record)
     end)
+    -- A released row goes back to the pool as the game made it: its name's own colour too - kept, the next
+    -- server shown in it took the colour as the name's own, and plain servers showed green (user 04.12).
     R.post(row..':BP_OnEntryReleased',function(widget)
         local record=rowViews[I.id(widget)]
         if record and record.overridden then widget.SelectServer:SetIsEnabled(widget:Get_SelectServer_bIsEnabled_0()) end
+        if record and record.text and R.valid(record.text) then record.text:SetColorAndOpacity(record.plain) end
         rowViews[I.id(widget)]=nil
     end)
     R.pre('/Script/UMG.UserWidget:Destruct',function(widget)rowViews[I.id(widget)]=nil end)
