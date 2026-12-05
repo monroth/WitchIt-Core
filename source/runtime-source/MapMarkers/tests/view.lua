@@ -12,7 +12,7 @@ local R={log=function() end,next_frame=function(fn) frames[#frames+1]=fn;return 
     on_asset = function(_,fn) arrivals[#arrivals+1]=fn;return function() end end, native={},packages={WorldKit={on_selection=function() end,on_changed=function() end}}}
 local hooks={post=function() end,on=function() end}
 local C={state=function() end,session=function() return {pc={}} end,HOST_WIDGET='host',
-    scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end}
+    scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end,on_session=function() end}
 local serial=0
 local function part(class,owner)
     local path=class:find('/',1,true) and class or PATHS[class] or '/Script/Engine.'..class

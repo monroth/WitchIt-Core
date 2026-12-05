@@ -57,7 +57,7 @@ return function(R,C)
         -- (the report with this moment's state, from the game's own Settings - reachable in a match from the pause
         -- menu without leaving the server; user 11-21: only the main menu had it)
         local report=U.button(rows,{label='Save report',tooltip='Saves the logs and the state of this moment to Downloads: press it when something goes wrong, without leaving the match.',
-            on_click=U.save_report})
+            on_click=function() U.save_report() end})
         return {report,(U.checkbox(rows,{label='Remember settings',value=lasting(),
             tooltip='Each game mode\'s Custom Match settings and map, and Creative\'s, stay as you left them after a restart. Off: they are kept until you quit the game.',on_change=function(on)
             -- (what was kept goes on: to the file when on, to this launch only when off)

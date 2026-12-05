@@ -10,6 +10,8 @@
     yellow ball                 drag = slide it over the surface under the mouse
     quarter rings (handles that turn: the game's turning gizmo, its ring nearest the camera)
                                 drag = turn around the handle's own X (red) / Y (green) / Z (blue)
+  As the game's own gizmo, it shows one of the two at a time: the game's key for it (Q, its ModifyMode) switches
+  between moving and turning (user 04.12: Q switched only the game's gizmo); a handle that cannot turn always moves.
     white rod                   the handle's front (+X) - which way it faces
   The other handles are dots (WorldKit marks); clicking one picks it. With "Click in the level moves the point" on, a click anywhere else
   puts the picked handle there. Its clicks are claimed from the game's (WorldKit's claimed world clicks) only over its parts.
@@ -45,6 +47,7 @@ local GAME_AXIS = { x = "X", y = "Y", z = "Z", free = "Uniform", rx = "X", ry = 
 -- between the other two axes) are 49.5 out. The mouse finds the parts by these.
 local ARROW_FROM, ARROW_TO, ARROW_R, BALL, RING = 20, 70.7, 5, 15, 49.5
 local RING_SEG = 8   -- (a quarter ring as segments, for the mouse)
+local TURNING = 1    -- (the creative controller's ModifyMode while the game's gizmo turns: Q goes move, turn, size)
 
 local WLL
 local function mousePx(pc)
@@ -95,14 +98,15 @@ local function parts(pc, h)
     local s = math.max(0.02, vlen(vsub(h.pos, cam)) / 500)
     local P = { s = s, L = ARROW_TO * s, axes = {}, rings = {} }
     local A = h.axes and frameAxes(h.axes) or nil   -- the object's own axes (X = its front) when the handle has them
-    for i, a in ipairs(AXES) do
+    local turning = h.frame ~= nil and h.turn ~= nil and pc.ModifyMode == TURNING
+    for i, a in ipairs(turning and {} or AXES) do
         local dir = A and A[i] or a[2]
         P.axes[i] = { id = a[1], dir = dir, from = vadd(h.pos, vmul(dir, ARROW_FROM * s)), tip = vadd(h.pos, vmul(dir, ARROW_TO * s)) }
     end
     if h.frame and h.turn then
         local F = frameAxes(h.frame)
         local c = vsub(cam, h.pos)
-        for i, a in ipairs(AXES) do
+        for i, a in ipairs(turning and AXES or {}) do
             -- (of each ring the game shows the quarter nearest the camera, between the other two axes)
             local u, w = F[i % 3 + 1], F[(i + 1) % 3 + 1]
             if vdot(u, c) < 0 then u = vmul(u, -1) end
@@ -129,7 +133,7 @@ local function pick(pc, h, P, mx, my)
         local x, y = screen(pc, vadd(h.pos, vmul(up, r * P.s)))
         return x and math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) or 0
     end
-    if math.sqrt((mx - cx) ^ 2 + (my - cy) ^ 2) < math.max(11, px(BALL)) then return "free" end
+    if P.axes[1] and math.sqrt((mx - cx) ^ 2 + (my - cy) ^ 2) < math.max(11, px(BALL)) then return "free" end
     local best, bd = nil, math.max(9, px(ARROW_R) + 2)
     for _, a in ipairs(P.axes) do
         local fx, fy = screen(pc, a.from)
@@ -242,8 +246,8 @@ local function hideOne(which)
 end
 local function hide() hideOne("move"); hideOne("turn") end
 local function draw(h, P, hot)
-    place("move", h.pos, h.axes or ZERO, P.s)
-    if P.front then place("turn", h.pos, h.frame, P.s) else hideOne("turn") end
+    if P.axes[1] then place("move", h.pos, h.axes or ZERO, P.s) else hideOne("move") end
+    if P.rings[1] then place("turn", h.pos, h.frame, P.s) else hideOne("turn") end
     if A.lit ~= (hot or "") then A.lit = hot or ""; light(hot) end
 end
 

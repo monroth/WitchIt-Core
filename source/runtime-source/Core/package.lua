@@ -135,6 +135,13 @@ return function(R)
     C.modes=dofile(dir..'modes.lua')(R,C)
     -- (the report's state of this moment: report.lua, with the session and every mod's states)
     function C.save_report() return C.report.save(dir..'../',C.report.now(current,states)) end
+    -- Each failure saves its report at once, with the state of that moment (user 04.12: a UIKit failure was only
+    -- found later, its log overwritten by the next start; and with UIKit failed no window asks). Its own file, by
+    -- date and time; the window in the menu tells where (UIKit).
+    R.on('failure',function()
+        C.last_report=C.save_report()
+        R.log('Core','Bug report saved: %s',C.last_report)
+    end)
     local net;net,transport=dofile(dir..'net.lua')(R,C)
     C.net=net
     C.abilities=dofile(dir..'abilities.lua')(R,C)
@@ -158,6 +165,12 @@ return function(R)
     -- The game mode (the host's) and the game state (a guest's comes later, by replication: the HUD's first showing
     -- is the game's sign that it is there) are there.
     R.post('/Game/Blueprints/Core/B_GameMode.B_GameMode_C:Initialize',refresh)
+    -- (and the game state itself, as it begins play on every machine - live VM2+VM1 05.12: a Creative guest's HUD is
+    -- not the in-game one, so its session kept no game state: mode 'B_CreativeGameMode_C', not Creative, and every
+    -- marker was hidden on the guest)
+    for _,state in ipairs({'Core/B_GameState.B_GameState_C','Gamemodes/CreativeMode/B_CreativeGameState.B_CreativeGameState_C'}) do
+        R.post('/Game/Blueprints/'..state..':ReceiveBeginPlay',refresh)
+    end
     for _,method in ipairs({'Initialize','ShowHUD','ShowTeamSelectionObjective'}) do
         R.post('/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C:'..method,refresh)
     end

@@ -18,20 +18,17 @@ return function(R, C, U, I)
     local directory = debug.getinfo(1, 'S').source:match('^@(.+[\\/])')..'../'
     local policy = C.mods.config
     I.mod_pages = dofile(directory..'UIKit/modscreen.lua')(R, C, U, I)
-    -- The first mod failure of a run, as a window in the main menu: in a match it would
-    -- take the controls.
+    -- A mod failure, as a window in the main menu (in a match it would take the controls): its report is saved
+    -- already (Core, at the failure - user 04.12); the window tells where and offers its folder.
     local failure
     local function showFailure()
         if not failure then return end
-        -- (one file to send: the logs and the mods' settings - user 11-20)
-        U.question('Mod error',failure,function(yes)
-            if yes then U.save_report() end
-        end)
+        U.save_report(failure)
         failure=nil
     end
     R.on('failure',function()
         local id=next(C.mods.failed)
-        failure=(R.manifests[id] and R.mod_name(id) or 'A mod')..' stopped working. Restart the game.\n\nSave a bug report to send to the mod author?'
+        failure=(R.manifests[id] and R.mod_name(id) or 'A mod')..' stopped working. Restart the game.'
         local gi=C.session().gi
         if gi and not gi.IsCurrentlyInMatch then R.next_frame(showFailure) end
     end)

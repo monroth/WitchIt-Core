@@ -8,7 +8,7 @@ local R={log=function() end,next_frame=function(fn) frames[#frames+1]=fn;return 
     post=function() end,call=function(fn,...) local ok,e=pcall(fn,...);if not ok then errors[#errors+1]=e end end,on=function() end,
     on_asset = function() return function() end end, native={},packages={WorldKit={on_selection=function() end,on_changed=function(fn) changedFn=fn end}}}
 local hooks={post=function() end,on=function() end}
-local C={state=function() end,session=function() return {} end,scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end}
+local C={state=function() end,session=function() return {} end,scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end,on_session=function() end}
 local serial=0
 local function part(class)
     local path=class:find('/',1,true) and class or PATHS[class] or '/Script/Engine.'..class

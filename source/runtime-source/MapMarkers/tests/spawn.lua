@@ -12,7 +12,7 @@ local R={log=function() end,next_frame=function(fn) frames[#frames+1]=fn;return 
     on_asset = function() return function() end end, native={},packages={WorldKit={on_selection=function() end,on_changed=function() end}}}
 local hooks={post=function() end,on=function() end}
 local C={state=function() end,session=function() return {pc={}} end,HOST_WIDGET='host',
-    scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end}
+    scoped=function() return {actors=function() end,post=function() end,on=function() end} end,on_playtest=function() end,on_session=function() end}
 local serial=0
 local function part(class,owner)
     local path=class:find('/',1,true) and class or PATHS[class] or '/Script/Engine.'..class
@@ -26,6 +26,7 @@ local function part(class,owner)
     function c:IsA(path) return path=='/Script/Engine.PrimitiveComponent' and self.class~='DecalComponent' end
     function c:SetVisibility(v) self.bVisible=v end
     function c:K2_DestroyComponent() self.dead=true end
+    function c:SetSimulatePhysics(on) self.physics=on end
     if class~='DecalComponent' then
         function c:SetCollisionEnabled(v) self.collision=v end
         function c:GetCollisionEnabled() return self.collision end
@@ -75,6 +76,7 @@ function skin:IsVisible() return true end
 local hidden=part('SkeletalMeshComponent',chicken);hidden.at={X=0,Y=0,Z=0}
 function hidden:IsVisible() return false end
 chicken.parts={skin,hidden}
+skin.physics=true   -- (a physics object, as the Carry valuables item: Anium 04.12, it fell through the world)
 local base=chicken.K2_GetComponentsByClass
 function chicken:K2_GetComponentsByClass(class)
     if class=='/Script/Engine.SkeletalMeshComponent' then return {skin,hidden} end
@@ -97,6 +99,7 @@ local block=actor()
 rows={{actor=block,info={kind='task',colour={R=1,G=1,B=1}}}}
 M.look(block,rows[1].info)
 run()
+assert(skin.physics==false,'a look stands still on its block: its physics stopped')
 local boxes={}
 for _,c in ipairs(block.parts) do if c.class=='BoxComponent' and not c.dead then boxes[#boxes+1]=c end end
 assert(#boxes==1,'one box for the visible animated mesh, none for the hidden one: '..#boxes)

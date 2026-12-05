@@ -172,6 +172,11 @@ return function(R,C,M)
             local a=make(function(made) made:SetReplicates(false) end)
             if not a then return end
             a:SetActorEnableCollision(false)
+            -- (a look stands still on its block: a physics object - the Carry valuables item - would come off it and,
+            -- met by nothing, fall through the world; Anium 04.12)
+            for _,c in ipairs(M.values(a:K2_GetComponentsByClass(M.asset(PRIMITIVE)))) do
+                if R.valid(c) then c:SetSimulatePhysics(false) end
+            end
             a:K2_AttachToActor(actor,FName('None'),1,1,1,false)
             -- (gameplay actors such as Catch Luaq / Pumpkin ghost turn on custom-depth highlight in
             -- BeginPlay; strip gameplay highlight in the editor and follow the marker's own hover/select)
@@ -276,10 +281,16 @@ return function(R,C,M)
     end
     -- (after the game's own selection outline has changed: WorldKit tells it once a frame)
     R.packages.WorldKit.on_selection(regroup)
-    -- Playtest begins or ends: the selection's outlines, and every marker drawn again, with its
-    -- look or without (M.shown).
-    C.on_playtest(function()
-        R.next_frame(regroup)
+    -- Playtest begins or ends: the selection's outlines again.
+    C.on_playtest(function() R.next_frame(regroup) end)
+    -- Where markers show (M.shown: the editor, a kind's own mode) changes with the session - Playtest begins or ends,
+    -- a guest learns it is in Creative only once its game state arrives (live VM1 05.12: two markers came before and
+    -- stayed hidden): every marker drawn again, with its look or without.
+    local showing
+    C.on_session(function(s)
+        local now=tostring(s.mode)..'|'..tostring(s.is_playtest)
+        if now==showing then return end
+        showing=now
         for _,row in ipairs(M.markers()) do M.look(row.actor,row.info) end
     end)
     -- Looks are drawn a frame after they are asked for, all of that frame together, each block once

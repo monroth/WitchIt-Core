@@ -57,10 +57,10 @@ return function()
     -- actor_beginning(actor): any actor about to begin play (its BeginPlay not run yet);
     -- actor_begin(actor): any actor that began play; actor_end(actor, reason): any actor about to end,
     -- still valid (reason: EEndPlayReason, 0 destroyed),
-    -- failure(why): the first mod failure of this run.
+    -- failure(why): a mod failure at a place in the code (file and line) not failed at before in this run.
     local events={}
     local emit
-    local announced=false
+    local announced={}   -- (the places in the code that failed: a failure there again is the same one)
     local logged={}
     -- Every mod callback runs here: a failure is logged with its trace and the callbacks
     -- after it still run.
@@ -69,7 +69,10 @@ return function()
         if ok then return value end
         -- A failure in a frequent hook repeats unchanged; one line tells it.
         if not logged[value] then logged[value]=true;print('[Error] '..tostring(value)..'\n') end
-        if not announced then announced=true;emit('failure',value) end
+        -- (each new place once - user 04.12: a report for every failure, not only the first; an error in a frequent
+        -- hook repeats at its place every frame)
+        local place=tostring(value):match('^(.-:%d+):') or tostring(value):match('^[^\n]*')
+        if not announced[place] then announced[place]=true;emit('failure',value) end
     end
     -- fn(...), then after() whether fn failed or not; fn's failure then goes on with its trace (a
     -- state that must close: an undo step, a flag).

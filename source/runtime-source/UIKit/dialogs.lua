@@ -105,10 +105,16 @@ return function(R, C, U, I)
     function U.question(title, text, on_answer, origin) show(title, text, on_answer, origin) end
     -- A bug report saved (Core's: the logs, the settings and this moment's state), the player asked whether to open its
     -- folder (user 11-21: the file's place was only written). The one way every button of it goes.
-    function U.save_report()
-        local path = C.save_report()
-        R.log('UIKit', 'Bug report saved: %s', path)
-        U.question('Bug report', 'Saved to:\n'..path..'\n\nSend this file to the mod author. Open its folder?', function(yes)
+    -- failure: a mod's failure told first, its report saved already at the failure (Core, user 04.12): only
+    -- shown, not saved again.
+    function U.save_report(failure)
+        local path = failure and C.last_report
+        if not path then
+            path = C.save_report()
+            R.log('UIKit', 'Bug report saved: %s', path)
+        end
+        U.question(failure and 'Mod error' or 'Bug report', (failure and failure..'\n\nA bug report was saved to:\n' or 'Saved to:\n')..path
+            ..'\n\nSend this file to the mod author. Open its folder?', function(yes)
             if yes then os.execute('explorer /select,"'..path:gsub('/', '\\')..'"') end
         end)
     end

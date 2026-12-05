@@ -105,25 +105,32 @@ local _, _, finished = gz.update(pc, { h1, h2 }, false)
 assert(finished and not gz.dragging(), 'let go: the drag is finished')
 h1.pos = v3(0, 0, 0)
 
--- A point that turns: the game's turning gizmo too, turned as the point; the white rod its front.
+-- A point that turns: moved while the game's gizmo moves; the game's key (Q: its ModifyMode) to turning shows the
+-- game's turning gizmo instead (user 04.12: Q switched only the game's), turned as the point; the white rod its front.
 local turned
 local h3 = { id = 'c', pos = v3(0, 0, 0), frame = { Pitch = 0, Yaw = 90, Roll = 0 }, move = function() end, turn = function(r) turned = r end }
 mouse = { 0, 0 }
+pc.ModifyMode = 0
+out = gz.update(pc, { h3 }, false)
+assert(not find('B_RotationGizmo') and not move.hidden and keys(out).gzfront, 'the game\'s gizmo moving: ours moves, its front shown')
+pc.ModifyMode = 1
 out = gz.update(pc, { h3 }, false)
 local turn = find('B_RotationGizmo')
-assert(turn and not turn.hidden and turn.rot.Yaw == 90 and turn.scale.X == 1, 'the turning gizmo, turned as the point')
+assert(turn and not turn.hidden and turn.rot.Yaw == 90 and turn.scale.X == 1, 'Q to turning: the turning gizmo, turned as the point')
+assert(move.hidden, 'and not the moving one: one at a time, as the game\'s')
 assert(keys(out).gzfront, 'its front is shown')
 -- (its ring round its own Y: the quarter between its Z and X nearest the camera, 49.5 out - on the screen from
 -- straight up to the left here; its middle under the mouse lights that ring as the game lights it)
 mouse = { 500 - 49.5 * math.sin(math.pi / 4), 500 - 49.5 * math.cos(math.pi / 4) }
 gz.update(pc, { h3 }, false)
-assert(turn.Y1.opacity == 1 and turn.Y4.opacity == 1 and turn.X1.opacity == .5 and move.Y.opacity == .5, 'the ring under the mouse is lit')
+assert(turn.Y1.opacity == 1 and turn.Y4.opacity == 1 and turn.X1.opacity == .5, 'the ring under the mouse is lit')
 gz.update(pc, { h3 }, true)
 mouse = { 500 - 49.5, 500 }; gz.update(pc, { h3 }, true)
 assert(turned and math.abs(math.abs(turned.Yaw - 90) + math.abs(turned.Pitch) + math.abs(turned.Roll) - 45) < 1e-6, 'a drag on it turns the point round that axis')
 gz.update(pc, { h3 }, false)
 gz.update(pc, { h1 }, false)
-assert(turn.hidden and not move.hidden, 'a point that does not turn: the turning gizmo goes')
+assert(turn.hidden and not move.hidden, 'a point that does not turn: it moves even while the game\'s gizmo turns')
+pc.ModifyMode = 0
 
 -- TODO 309: its x puts it away; the points stay dots; the same points again keep it away ...
 gz.dismiss()

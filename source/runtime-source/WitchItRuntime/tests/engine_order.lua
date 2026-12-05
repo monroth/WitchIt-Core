@@ -236,7 +236,8 @@ local after=false
 R.on('local_player',function() after=true end)
 callbacks[uiClass..':ShowTeamSelectionObjective'].pre(param(object()))
 assert(nativeRan and after,'A failed callback leaves the callbacks after it running')
-assert(#announced==1 and announced[1]:find('wardrobe click reproduction',1,true),'Only the first failure of a run is announced')
+assert(#announced==2 and announced[1]:find('wardrobe click reproduction',1,true) and announced[2]:find('session subscriber reproduction',1,true),
+    'Each place that fails is announced once (the same place failing again is not)')
 assert(R.call(function(a) return a end,7)==7,'A callback keeps its result')
 local F=dofile(scripts..'files.lua')()
 local path='/tmp/wir-rewrite-engine-order/atomic.json'
