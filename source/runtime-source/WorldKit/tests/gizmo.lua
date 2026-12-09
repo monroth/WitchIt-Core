@@ -129,7 +129,7 @@ mouse = { 500 - 49.5, 500 }; gz.update(pc, { h3 }, true)
 assert(turned and math.abs(math.abs(turned.Yaw - 90) + math.abs(turned.Pitch) + math.abs(turned.Roll) - 45) < 1e-6, 'a drag on it turns the point round that axis')
 gz.update(pc, { h3 }, false)
 gz.update(pc, { h1 }, false)
-assert(turn.hidden and not move.hidden, 'a point that does not turn: it moves even while the game\'s gizmo turns')
+assert(turn.hidden and move.hidden, 'a point that does not turn: no gizmo while the game\'s turns (user 09.12: Q on all)')
 pc.ModifyMode = 0
 
 -- TODO 309: its x puts it away; the points stay dots; the same points again keep it away ...

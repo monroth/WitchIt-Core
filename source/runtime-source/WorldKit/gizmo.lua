@@ -11,7 +11,8 @@
     quarter rings (handles that turn: the game's turning gizmo, its ring nearest the camera)
                                 drag = turn around the handle's own X (red) / Y (green) / Z (blue)
   As the game's own gizmo, it shows one of the two at a time: the game's key for it (Q, its ModifyMode) switches
-  between moving and turning (user 04.12: Q switched only the game's gizmo); a handle that cannot turn always moves.
+  between moving and turning (user 04.12: Q switched only the game's gizmo); while turning, a handle that cannot turn
+  shows no gizmo (user 09.12: its straight arrows next to the rings - "Q does not work on all").
     white rod                   the handle's front (+X) - which way it faces
   The other handles are dots (WorldKit marks); clicking one picks it. With "Click in the level moves the point" on, a click anywhere else
   puts the picked handle there. Its clicks are claimed from the game's (WorldKit's claimed world clicks) only over its parts.
@@ -98,7 +99,7 @@ local function parts(pc, h)
     local s = math.max(0.02, vlen(vsub(h.pos, cam)) / 500)
     local P = { s = s, L = ARROW_TO * s, axes = {}, rings = {} }
     local A = h.axes and frameAxes(h.axes) or nil   -- the object's own axes (X = its front) when the handle has them
-    local turning = h.frame ~= nil and h.turn ~= nil and pc.ModifyMode == TURNING
+    local turning = pc.ModifyMode == TURNING
     for i, a in ipairs(turning and {} or AXES) do
         local dir = A and A[i] or a[2]
         P.axes[i] = { id = a[1], dir = dir, from = vadd(h.pos, vmul(dir, ARROW_FROM * s)), tip = vadd(h.pos, vmul(dir, ARROW_TO * s)) }

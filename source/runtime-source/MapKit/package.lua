@@ -20,6 +20,21 @@ return function(R,C,U)
     dofile(dir..'records.lua')(R,C,K,codec)
     dofile(dir..'catalog.lua')(R,C,K)
     dofile(dir..'blocks.lua')(R,K,codec)
+    -- A saved map on a level without the game's layout picker - the one that loads the chosen layout (TODO 342: Woodcastle
+    -- Cat-astrophe has none, so its Fill a Pot+ layout never loaded; Imposturous put one in for its own maps): the host
+    -- puts the game's picker in as the level's game mode begins, and it loads the layout as on every other level. Not in
+    -- Creative, where the picker clears the map instead.
+    local PICKER='/Game/Blueprints/B_RandomPropLayoutPicker.B_RandomPropLayoutPicker_C'
+    local GAME_MODE=StaticFindObject('/Script/Engine.GameModeBase')
+    R.on('actor_begin',function(actor)
+        actor=R.valid(actor)
+        if not actor or not actor:IsA(GAME_MODE) then return end
+        local gi=R.valid(StaticFindObject('/Script/Engine.Default__GameplayStatics'):GetGameInstance(actor))
+        local options=gi and gi.UsedMatchOptions
+        if not (options and options.CustomMapSelected and not options.IsCreativeMode) or R.find(PICKER) then return end
+        R.native.spawn(PICKER,actor:GetWorld(),{X=0,Y=0,Z=0})
+        C.state('MapKit','Layout picker','put in - the level has none (a saved map on it)')
+    end)
     -- A modded session's guests need the mods whose records the session's maps hold (the chosen map's, and
     -- those of every map the chosen mode may play next).
     C.mods.require(function(options)
