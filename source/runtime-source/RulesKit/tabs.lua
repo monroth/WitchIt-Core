@@ -215,13 +215,15 @@ return function(R, C, U, I, B)
         nav = {phase = 'opening', record = pending}
         pending.page = page
         if manager.CurrentMenuState ~= target then
-            -- From a match the menus show as a subordinate menu over play. One the game opened already (its pause
-            -- menu's Next Match Settings) is the game's to close: opening it again and closing it under the game's own
-            -- menu on the way back froze the game (TODO 331, host 29.11 and VM2: Next Match Settings -> rules -> Back).
+            -- From a match the menus show as a subordinate menu over play, as the game's own pause menu buttons open
+            -- them: OpenSubordinateMenu(true) hides the in-game screens (the pause menu) until CloseSubordinateMenu.
+            -- One the game opened already (its pause menu's Next Match Settings) is the game's to close: opening it
+            -- again and closing it under the game's own menu on the way back froze the game (TODO 331, host 29.11 and
+            -- VM2: Next Match Settings -> rules -> Back). Whether it is open is the manager's own flag: the master
+            -- screen is visible under the pause menu too, and so taken for it the rules opened under the pause menu
+            -- and closing both lost control (TODO 379, user 12-14).
             local in_match = not pc:IsA(I.object('/Game/Blueprints/Player/B_MenuPlayerController.B_MenuPlayerController_C'))
-            local master = saved.master
-            local shown = master ~= nil and master:IsInViewport() and master:IsVisible()
-            pending.subordinate = in_match and not shown
+            pending.subordinate = in_match and not gi.IngameUIManager.IsSupordinateMenuOpen
             R.log('RulesKit','Game Rules opened %s',not in_match and 'from the menus' or pending.subordinate and 'from the match (subordinate menu)'
                 or 'from a menu the game shows over the match (its subordinate menu kept)')
             if pending.subordinate then gi.IngameUIManager:OpenSubordinateMenu(true) end

@@ -262,7 +262,8 @@ return function(R,C,K)
                 rows[#rows+1]={file=file,name=name,layout=layout,on=file==current,ok=verdict=='plays',modes=K.manifest(file).modes}
             end
         end)
-        table.sort(rows,function(a,b) return a.file<b.file end)
+        -- (in the game's order: its list is the manager's maps as held - saved maps first, Steam Workshop maps at the
+        -- bottom, B_MapManager GetCustomMaps; sorted by file the Workshop's came first - Anium 12-09)
         return rows
     end
     -- The rows a list was built from (by list), and what the view lets through: items and their

@@ -65,14 +65,18 @@ return function(R,C,U,M)
                 M.asset(path(folder,name)),w:GetOwningPlayer())
             parent:AddChild(widget);return widget
         end
-        local function box(parent,width,height)
-            local widget=native('SizeBox',parent)
-            widget:SetWidthOverride(width);widget:SetHeightOverride(height)
-            return widget
-        end
         local function auto(parent,child)
             local slot=parent:AddChild(child)
             slot:SetSize({Value=1,SizeRule=0});slot:SetVerticalAlignment(1)
+        end
+        -- A box of a fixed size, at its own size in its row or column (a box's slot fills by default: in the edit
+        -- screen's column of a fixed height the last ones were squeezed - live VM2 17.12, the camera's
+        -- "Set to my view" a sliver under its list).
+        local function box(parent,width,height)
+            local widget=native('SizeBox',nil)
+            widget:SetWidthOverride(width);widget:SetHeightOverride(height)
+            if parent then auto(parent,widget) end
+            return widget
         end
         local function space(parent,width) auto(parent,box(nil,width,1)) end
         local function text(parent,value,size)
@@ -139,6 +143,23 @@ return function(R,C,U,M)
             return widget
         end
         P.button=button
+        -- A choice of the game's combo row: its label, the options' texts, the index shown (1-based) and
+        -- select(index) on a change. (The native row keeps a third of its width empty and pads the combo: the label
+        -- takes 35 %, the choice the rest - a narrower one cut its text, live VM2 17.12 "Eve...")
+        -- (parent and width: another row and width than the panel's own, 446)
+        local function choice(label,texts,index,select,parent,width)
+            local widget=cooked(el,'WB_ComboBoxWithLabel',box(parent or P.content,width or 446,40))
+            widget.DescriptiveLabel=FText(label);widget.DescriptiveLabelText:SetText(widget.DescriptiveLabel)
+            widget.Options:Empty()
+            for i,text in ipairs(texts) do widget.Options[i]=FText(text) end
+            widget:SetOptionIndex(index-1)
+            local combo=widget.ComboboxSizeSwitcher;local grid=combo:GetParent()
+            grid:SetColumnFill(0,.35);grid:SetColumnFill(1,.65);grid:SetColumnFill(2,0)
+            combo.Slot:SetPadding({Left=8,Right=0,Top=0,Bottom=0})
+            action(widget,{select=function() select(widget.SelectedOptionIndex+1) end})
+            return widget
+        end
+        P.choice=choice
         -- A control's action: record {click, check, select, ...} by the game's events below.
         P.action=action
         local function numericLayout(control,withTrack,withReset)

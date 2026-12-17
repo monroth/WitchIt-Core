@@ -80,8 +80,11 @@ R.key('t.group','N',function() grouped=grouped+1 end,{label='Group',places={'cre
 R.key('t.physics','N',function() paused=paused+1 end,{label='Pause physics',places={'playtest'}})
 input(78,0);assert(grouped==1 and paused==0,'in Creative: the editor\'s key only')
 at={'playtest'};input(78,0);assert(grouped==1 and paused==1,'in a Playtest: the Playtest\'s')
+-- (Anium 12-09: "k nor h works with shift in playtest" - Shift is the game's there, held while playing)
+input(78,1);assert(paused==2,'in a Playtest a key with Shift held and no Shift chord of it: the key alone')
+at={'creative'};input(78,1);assert(grouped==1,'in Creative Shift+key stays its own chord');at={'playtest'}
 assert(R.key_here('t.physics') and not R.key_here('t.group'))
-at={'match','host','anium.imp'};input(78,0);assert(grouped==1 and paused==1,'in a match: neither')
+at={'match','host','anium.imp'};input(78,0);assert(grouped==1 and paused==2,'in a match: neither')
 assert(R.key_here('imp.test') and R.key_here('t.host') and not R.key_here('t.fap'),'a host of an Imposturous match: its keys and the host\'s')
 at={'creative'}
 -- A letter does nothing while a text field has the keyboard, and acts otherwise, in a menu too.

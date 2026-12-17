@@ -11,7 +11,7 @@ return function(R, C, K)
     local function find(path) return StaticFindObject(path) end
     -- The drawing's assets (said once as WorldKit starts: R.assets); nothing is drawn until its asset is in memory.
     R.assets({'/Engine/BasicShapes/Sphere.Sphere', '/Engine/BasicShapes/Cylinder.Cylinder',
-        '/Game/WorldKit/M_Mark.M_Mark',
+        '/Game/WorldKit/M_Mark.M_Mark', '/Game/WorldKit/M_MarkWire.M_MarkWire',
         '/Game/Features/CreativMode/Gizmos/B_MovementGizmo.B_MovementGizmo_C', '/Game/Features/CreativMode/Gizmos/B_RotationGizmo.B_RotationGizmo_C',
         '/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque', '/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture'})
     local asset = R.asset

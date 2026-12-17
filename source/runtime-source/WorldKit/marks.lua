@@ -6,15 +6,16 @@
 -- our own material"; built by the Linux editor with Microsoft's shader compiler, content/build-marks.sh):
 -- a dot is a ball, a line a rod. The engine draws them with the camera of its frame; only their size follows
 -- the camera here (as the game sizes its own gizmo), which does not show. A mesh mark is a see-through copy of a mesh
--- at its place, turn and size (TODO 308/319: an object's mesh exactly, in the same material - the engine's
--- wireframe material is not in the game). A mark on a part of an object (on = the part: the hitbox view's lines and
+-- at its place, turn and size (TODO 308/319: an object's mesh exactly, in the same material), or with wire its
+-- triangles' edges alone (M_MarkWire: M_Mark drawn as a wireframe - TODO 381, Anium 12-09 "there should be some
+-- outlines so you can see the shape exactly"). A mark on a part of an object (on = the part: the hitbox view's lines and
 -- copies) is fastened to that part and of its size in the level: the engine moves it with the part, and nothing of it
 -- is done again here while the camera or the object moves (review 23.11: up to 900 lines were placed again each
 -- frame of a flight).
 return function(R, C, K)
     local M = K.M
     local v3, vadd, vsub, vmul, vdot, vlen = M.v3, M.vadd, M.vsub, M.vmul, M.vdot, M.vlen
-    local MATERIAL = '/Game/WorldKit/M_Mark.M_Mark'
+    local MATERIAL, WIRE = '/Game/WorldKit/M_Mark.M_Mark', '/Game/WorldKit/M_MarkWire.M_MarkWire'
     local SHAPE = { dot = '/Engine/BasicShapes/Sphere.Sphere', line = '/Engine/BasicShapes/Cylinder.Cylinder' }   -- (both 100 across; the rod 100 long, along Z)
     local ZERO = { Pitch = 0, Yaw = 0, Roll = 0 }
     -- (marks no longer wanted wait hidden for the next of their shape, at most this many: the rest are destroyed -
@@ -38,7 +39,7 @@ return function(R, C, K)
         -- the drawing of a mark: its actor and its material (every slot of its mesh); a spare of its shape, else made
         local function item(m)
             local shape = m.mesh or R.asset(SHAPE[m.kind])
-            local id = shape and m.kind .. ':' .. tostring(shape:GetAddress())
+            local id = shape and m.kind .. (m.wire and '/wire:' or ':') .. tostring(shape:GetAddress())
             local it = Mk.items[m.key]
             if it and it.id == id and R.valid(it.actor) then return it end
             if it then release(m.key) end   -- (the key's other shape)
@@ -50,7 +51,7 @@ return function(R, C, K)
                     return s
                 end
             end
-            local material = R.asset(MATERIAL)
+            local material = R.asset(m.wire and WIRE or MATERIAL)
             local a = material and shape and K.drawActor(nil, shape)
             if not a then return nil end
             local c = a.StaticMeshComponent
@@ -63,7 +64,8 @@ return function(R, C, K)
         -- list of { key, pos={X,Y,Z}, color, size(px), kind="dot" } or { key, a=pos, b=pos, color, size, kind="line" }
         -- or { key, mesh=a static mesh, pos, rot={Pitch,Yaw,Roll}, scale={X,Y,Z}, color, kind="mesh" }; opacity
         -- (0..1) of any: 1 unless told. On a part (on = a scene component): a line { key, on, a, b (where they are now),
-        -- width (cm), color, kind="line" }, a mesh { key, on, mesh, color, kind="mesh" } (a copy of the part's mesh on it).
+        -- width (cm), color, kind="line" }, a mesh { key, on, mesh, color, kind="mesh", wire } (a copy of the part's mesh on
+        -- it; wire: its triangles' edges).
         function Mk:set(list) self.want = list or {} end
         local function same(a, b) return a and b and a.X == b.X and a.Y == b.Y and a.Z == b.Z end
         local function sameRot(a, b) return a and b and a.Pitch == b.Pitch and a.Yaw == b.Yaw and a.Roll == b.Roll end

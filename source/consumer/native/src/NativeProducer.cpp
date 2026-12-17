@@ -25,6 +25,7 @@
 #include <filesystem>
 #include "NativeClipboard.hpp"
 #include "NativeModPaks.hpp"
+#include "NativeSteamExit.hpp"
 #include "ScopedGameplay.hpp"
 #include "NativeBoundarySinks.hpp"
 #include "MapRecordRows.hpp"
@@ -169,6 +170,9 @@ public:
         else Output::send(STR("[WIR] Mod paks: unsigned containers allowed\n"));
         if(const char* why=witchit::mod_paks::add_mod_paks(witchit::update_files::directory()/L"Mods"))Output::send(STR("[WIR] Mod paks in mod folders off: {}\n"),ensure_str(why));
         else for(const auto& folder:witchit::mod_paks::mod_folders)Output::send(STR("[WIR] Mod paks: also in {}\n"),folder);
+        // (TODO 98: the game's own Steam plugin no longer shuts Steam down under its running Steam thread at exit)
+        if(const char* why=witchit::steam_exit::keep_steam_for_its_thread())Output::send(STR("[WIR] Steam at exit left as the game has it: {}\n"),ensure_str(why));
+        else Output::send(STR("[WIR] Steam at exit: shut down only after the game's Steam thread stops\n"));
         const auto path=witchit::update_files::directory()/L"Mods"/L"Core"/L"source-geometry-debug.json";
         try {
             std::error_code ec;const bool exists=std::filesystem::exists(path,ec);

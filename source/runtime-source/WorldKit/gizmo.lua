@@ -7,7 +7,10 @@
   level, so the engine draws them with the camera of the frame, and they look, light up and keep their size on
   the screen as the game's do (distance / 500):
     red / green / blue arrows   drag = move along X / Y / Z (the object's own axes where the point belongs to it)
-    yellow ball                 drag = slide it over the surface under the mouse
+    ball                        drag = slide it over the surface under the mouse; the game's own ball in the
+                                handle's colour: magenta (K.GIZMO_FIRST, the point on the object) or cyan
+                                (K.GIZMO_SECOND, where something goes) - user 12-14, every gizmo of ours one of the
+                                two, the game's yellow being the object's own gizmo
     quarter rings (handles that turn: the game's turning gizmo, its ring nearest the camera)
                                 drag = turn around the handle's own X (red) / Y (green) / Z (blue)
   As the game's own gizmo, it shows one of the two at a time: the game's key for it (Q, its ModifyMode) switches
@@ -17,7 +20,7 @@
   The other handles are dots (WorldKit marks); clicking one picks it. With "Click in the level moves the point" on, a click anywhere else
   puts the picked handle there. Its clicks are claimed from the game's (WorldKit's claimed world clicks) only over its parts.
 
-  handle = { id, pos = {X,Y,Z}, frame = rotator or nil, label,
+  handle = { id, pos = {X,Y,Z}, frame = rotator or nil, label, colour = K.GIZMO_SECOND or nil (its ball; nil: K.GIZMO_FIRST),
              move = function(newPos), turn = function(newRotator), done = function() }
   opts: snap() -> step (cm), angle (degrees) for dragging (0: free); click() -> true when a click in
   the level moves the picked point.
@@ -25,13 +28,15 @@
   dismissed(); dragging(); wants(); active() }.
 ]]
 return function(R, Core, K)
+-- The colours of our gizmos' balls (user 09.12's drawing; 12-14: every gizmo of ours one of them).
+K.GIZMO_FIRST, K.GIZMO_SECOND = { R = 1, G = 0, B = 1, A = 1 }, { R = 0, G = 1, B = 1, A = 1 }
 function K.newGizmo(opts)
 local U, M = K, K.M
 local v3, vadd, vsub, vmul, vdot, vcross, vlen, vnorm = M.v3, M.vadd, M.vsub, M.vmul, M.vdot, M.vcross, M.vlen, M.vnorm
 local mFromRot, mToRot = M.mFromRot, M.mToRot
 
 local G = { active = nil, drag = nil, wasDown = false, hover = nil, changed = false, off = false }
-local WHITE, GREY = { R = 1, G = 1, B = 1, A = 1 }, { R = 0.75, G = 0.75, B = 0.8, A = 1 }
+local WHITE = { R = 1, G = 1, B = 1, A = 1 }
 local AXES = { { "x", v3(1, 0, 0) }, { "y", v3(0, 1, 0) }, { "z", v3(0, 0, 1) } }
 local ZERO = { Pitch = 0, Yaw = 0, Roll = 0 }
 -- The game's gizmo (/Game/Features/CreativMode/Gizmos): its moving and its turning actors, and their parts as the
@@ -202,7 +207,8 @@ end
 -- ---------------------------------------------------------------- the game's gizmo actors in the level
 -- One moving and one turning actor per level, made when first shown; their collision off (the game's own traces
 -- never take them for its gizmo - its TransformTrace takes any B_BaseGizmo it hits). The part under the mouse or
--- dragged is lit as the game lights its own (each part's Color and Opacity, as B_BaseGizmo's SetColor sets them).
+-- dragged is lit as the game lights its own (each part's Color and Opacity, as B_BaseGizmo's SetColor sets them);
+-- the ball, unlit, is the handle's colour.
 local A = { level = nil, on = {} }
 local function actor(which)
     local level = U.levelKey()
@@ -213,13 +219,13 @@ local function actor(which)
     A[which], A.on[which], A.lit = a, false, nil
     return a
 end
-local function light(hot)
+local function light(hot, colour)
     for which, list in pairs(PARTS) do
         local a = A[which]
         if a and R.valid(a) then
             for id, names in pairs(list) do
                 local on = id == hot
-                local c = a[(on and "Selected" or "Unselected") .. GAME_AXIS[id]]
+                local c = (id == "free" and not on) and colour or a[(on and "Selected" or "Unselected") .. GAME_AXIS[id]]
                 local o = on and a.SelectedOpacity or a.UnselectedOpacity
                 for _, n in ipairs(names) do
                     a[n]:SetVectorParameterValueOnMaterials(FName("Color"), v3(c.R, c.G, c.B))
@@ -249,7 +255,9 @@ local function hide() hideOne("move"); hideOne("turn") end
 local function draw(h, P, hot)
     if P.axes[1] then place("move", h.pos, h.axes or ZERO, P.s) else hideOne("move") end
     if P.rings[1] then place("turn", h.pos, h.frame, P.s) else hideOne("turn") end
-    if A.lit ~= (hot or "") then A.lit = hot or ""; light(hot) end
+    local colour = h.colour or K.GIZMO_FIRST
+    local lit = (hot or "") .. " " .. colour.R .. colour.G .. colour.B
+    if A.lit ~= lit then A.lit = lit; light(hot, colour) end
 end
 
 -- the marks with the gizmo: the front of a handle that turns, and the other handles' dots
@@ -259,7 +267,7 @@ local function marks(h, P, handles, out)
         out[#out + 1] = { key = "gzfronttip", pos = P.front, color = WHITE, size = 7, kind = "dot" }
     end
     for _, o in ipairs(handles) do   -- (small dots so they look clickable)
-        if not h or o.id ~= h.id then out[#out + 1] = { key = "gzo" .. o.id, pos = o.pos, color = GREY, size = 9, kind = "dot" } end
+        if not h or o.id ~= h.id then out[#out + 1] = { key = "gzo" .. o.id, pos = o.pos, color = o.colour or K.GIZMO_FIRST, size = 9, kind = "dot" } end
     end
 end
 

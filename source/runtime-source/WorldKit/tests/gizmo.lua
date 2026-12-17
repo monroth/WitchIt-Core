@@ -43,11 +43,12 @@ local function drawActor(path, mesh)
     function a:K2_DetachFromActor() self.parent = nil end
     local mid = {}
     function mid:SetVectorParameterValue(_, c) a.colour = c end
-    function mid:SetScalarParameterValue(_, o) a.opacity = o end
+    function mid:SetScalarParameterValue(n, o) if n == 'Checker' then a.checker = o else a.opacity = o end end
     game.stub('/Script/Engine.MaterialInstanceDynamic', mid)
     a.slots = { 'own 0', 'own 1', 'own 2' }
     a.StaticMeshComponent = { CreateDynamicMaterialInstance = function(_, slot, material) a.material = material; a.slots[slot + 1] = mid; return mid end,
-        GetNumMaterials = function() return mesh and mesh.slots or 1 end, SetMaterial = function(_, slot, m) a.slots[slot + 1] = m end }
+        GetNumMaterials = function() return mesh and mesh.slots or 1 end, SetMaterial = function(_, slot, m) a.slots[slot + 1] = m end,
+        SetTranslucentSortPriority = function(_, p) a.sort = p end }
     game.stub('/Script/Engine.StaticMeshComponent', a.StaticMeshComponent)
     a.mid = mid
     -- (the game's gizmo: its parts and colours, as B_BaseGizmo's defaults)
@@ -113,6 +114,11 @@ mouse = { 0, 0 }
 pc.ModifyMode = 0
 out = gz.update(pc, { h3 }, false)
 assert(not find('B_RotationGizmo') and not move.hidden and keys(out).gzfront, 'the game\'s gizmo moving: ours moves, its front shown')
+-- (its ball the game's own, in the handle's colour: magenta unless the handle is cyan - user 12-14)
+assert(not keys(out).gzball and move.Uniform.colour.X == 1 and move.Uniform.colour.Y == 0 and move.Uniform.colour.Z == 1, 'the game\'s ball, magenta')
+h1.colour = { R = 0, G = 1, B = 1, A = 1 };gz.update(pc, { h1 }, false)
+assert(move.Uniform.colour.X == 0 and move.Uniform.colour.Z == 1, 'a cyan handle: the game\'s ball cyan');h1.colour = nil
+out = gz.update(pc, { h3 }, false)
 pc.ModifyMode = 1
 out = gz.update(pc, { h3 }, false)
 local turn = find('B_RotationGizmo')
@@ -166,7 +172,7 @@ MK:set({ { key = 'd', pos = v3(0, 0, 0), color = RED, size = 10, kind = 'dot' },
     { key = 'l', a = v3(0, 0, 0), b = v3(0, 0, 200), color = RED, size = 4, kind = 'line' } })
 MK:update(pc)
 local dot, rod
-for _, a in ipairs(actors) do if a.mesh and a.mesh.path:find('Sphere') then dot = a elseif a.mesh and a.mesh.path:find('Cylinder') then rod = a end end
+for _, a in ipairs(actors) do if a.mesh and a.mesh.path:find('Sphere') and a.colour == RED then dot = a elseif a.mesh and a.mesh.path:find('Cylinder') then rod = a end end
 assert(dot and rod and dot.material.path:find('M_Mark', 1, true) and dot.colour == RED and dot.opacity == 1, 'marks in WorldKit\'s own material (unlit, over everything)')
 assert(math.abs(dot.scale.X - 0.1) < 1e-9 and dot.at.X == 0, 'a dot keeps its size on the screen')
 assert(rod.at.Z == 100 and math.abs(rod.scale.Z - 2) < 1e-9 and math.abs(rod.scale.X - 0.04) < 1e-9, 'a line: a rod from end to end, as thick as asked')

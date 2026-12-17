@@ -50,9 +50,10 @@ end
 R.packages.MapMarkers={record=function() end,colour=originalDofile(root..'MapMarkers/colour.lua')}   -- (the loader above kept each package's name)
 R.packages.MapKit={module=function() end}
 R.packages.RulesKit={}
+R.packages.BaseWorldPlus={respawns={}}
 local fap=originalDofile(root..'FillAPotPlus/package.lua')(R,{modes={register=function() end},mods={require=function() end}}, {})
 assert(fap.R==nil and fap.C==nil and fap.MM==nil,'Fill a Pot+ gives other mods its few facts, not its internals')
-assert(table.concat(modules,',')=='scope,facts,rules,rejoin,ground,abilities,possession,divination,cauldron_rules,indicator,respawn,plates,gameplay,results,maps,voting,world,preview,editor,progress,hud,events')
+assert(table.concat(modules,',')=='scope,facts,rules,rejoin,abilities,possession,divination,cauldron_rules,indicator,respawn,plates,gameplay,results,maps,voting,world,preview,editor,progress,hud,events')
 local document={}
 modules={}
 function dofile(path)

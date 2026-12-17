@@ -11,6 +11,13 @@ return function(R, C, U, I)
         if #bytes > 16384 then return nil, true end
         return mods.parse_advert(bytes), true
     end
+    -- A version as the panel shows it: a nightly by its release and day ("0.6.1 nightly 15.12"), not its whole stamp.
+    local function shown(version)
+        if not version then return nil end
+        local base, stamp = version:match('^(%d+%.%d+%.%d+)%-nightly%.(%d+)$')
+        if base and #stamp >= 8 then return base..' nightly '..stamp:sub(7, 8)..'.'..stamp:sub(5, 6) end
+        return version
+    end
     local function describe(host)
         local local_versions, lines, compatible = {}, {}, true
         for _, package in ipairs(mods.status().packages) do
@@ -23,18 +30,21 @@ return function(R, C, U, I)
         for wire in pairs(host.required) do if wire ~= 'core' then all[#all + 1] = wire end end
         table.sort(all)
         if #all == 0 then lines[1] = {text = 'No mods needed.'} end
+        -- (user 12-16, a design to the panel's room - about 30 letters a line: a mod that matches is a line "name
+        -- version"; one that differs is its name over "server: ..." and "yours: ..." whole; those that differ first)
+        local same = {}
         for _, id in ipairs(all) do
             local remote, own = host.packages[id], local_versions[id]
-            local required = host.required[id]
             local name = mods.wire_name(id)
-            -- A mod that matches is just named; a difference shows both sides on one line (user 11-21), red until
-            -- the host's sources are read, then yellow if it can be downloaded (choose()).
-            if own == remote then lines[#lines + 1] = {text = name..' '..own}
+            if own == remote then same[#same + 1] = {text = name..' '..own, name = name, version = shown(own)}
             else
-                lines[#lines + 1] = {text = name..' '..(remote or 'none')..', yours '..(own or 'none'), red = true, differs = true, wire = id}
-                if required then compatible = false end
+                -- red until the host's sources are read, then yellow if it can be downloaded (choose())
+                lines[#lines + 1] = {text = name..' '..(remote or 'none')..', yours '..(own or 'none'), name = name,
+                    server = shown(remote) or 'none', yours = shown(own) or 'not installed', red = true, differs = true, wire = id}
+                if host.required[id] then compatible = false end
             end
         end
+        for _, row in ipairs(same) do lines[#lines + 1] = row end
         return lines, compatible
     end
     local rowViews={}
@@ -198,7 +208,7 @@ return function(R, C, U, I)
         state.selected, state.host = data, host
         R.log('UIKit', 'Server selected: %s (%s)', tostring(host and host.name), host and 'modpack advert read' or 'no readable modpack advert')
         -- (each mod a white line "name version"; a red one, the host's version and yours, where they differ)
-        local rows, compatible = {{text = I.string(data:GetServerName())}, {text = ''}}, false
+        local rows, compatible = {{text = I.string(data:GetServerName())}, {text = 'Mods this server needs', note = true}}, false
         if host then
             local lines
             lines, compatible = describe(host)
@@ -214,7 +224,7 @@ return function(R, C, U, I)
             C.mods.prepare_host(host, function(prepared)
                 if state.selected ~= data then return end
                 for _, row in ipairs(rows) do
-                    if row.differs then row.red = prepared.blocked[row.wire] == true; row.yellow = not row.red end
+                    if row.differs then row.red = prepared.blocked[row.wire] == true; row.yellow = not row.red; row.blocked = row.red end
                 end
                 state.info(rows)
             end)
@@ -285,14 +295,45 @@ return function(R, C, U, I)
         function state.info(rows)
             for _, widget in ipairs(lines) do I.remove(widget) end
             lines = {}
+            local RED, YELLOW = {R = 1, G = .3, B = .3, A = 1}, {R = 1, G = .85, B = .3, A = 1}
+            local function paint(t, colour) if colour then t:SetColorAndOpacity({SpecifiedColor = colour, ColorUseRule = 0}) end end
+            -- (short of the panel's frame and the scroll bar: Anium 12-09, "text on right goes over edge")
+            local function edge(w, top)
+                local pad = w.Slot.Padding
+                w.Slot:SetPadding({Left = pad.Left, Top = top or pad.Top, Right = 14, Bottom = pad.Bottom})
+            end
+            local function cut(t) t:SetClipping(1); t:SetTextOverflowPolicy(1) end   -- (ETextOverflowPolicy: 1 Ellipsis)
+            local first = true
             for _, row in ipairs(rows) do
-                -- (a mod one line, never two - user 11-21: a longer one is cut at the panel's edge, whole when pointed at)
-                local widget = U.text(info_rows, {text = row.text, width = 400, wrap = false})
-                widget:SetClipping(1)
-                widget:SetToolTipText(FText(row.text))
-                if row.red then widget:SetColorAndOpacity({SpecifiedColor = {R = 1, G = .3, B = .3, A = 1}, ColorUseRule = 0})
-                elseif row.yellow then widget:SetColorAndOpacity({SpecifiedColor = {R = 1, G = .85, B = .3, A = 1}, ColorUseRule = 0}) end
-                lines[#lines + 1] = widget
+                local colour = row.red and RED or row.yellow and YELLOW
+                if row.version then
+                    -- a mod that matches: its name (cut with "..." if long), its version whole at the right
+                    local line = I.native(info_rows, 'HorizontalBox')
+                    local name = U.fill(U.text(line, {text = row.name, wrap = false}))
+                    cut(name)
+                    local version = U.text(line, {text = row.version, wrap = false})
+                    version.Slot:SetPadding({Left = 10, Top = 0, Right = 0, Bottom = 0})
+                    edge(line); line:SetToolTipText(FText(row.text))
+                    lines[#lines + 1] = line
+                elseif row.server then
+                    -- a mod that differs: its name, under it smaller its version on the server and yours
+                    local name = U.text(info_rows, {text = row.name, wrap = false})
+                    cut(name); edge(name, first and 0 or 8); paint(name, colour)
+                    lines[#lines + 1] = name
+                    local server = 'server: '..row.server..(row.blocked and " - can't download" or '')
+                    for _, text in ipairs({server, 'yours: '..row.yours}) do
+                        local sub = U.text(info_rows, {text = text, wrap = false, note = true})
+                        cut(sub); paint(sub, colour)
+                        local pad = sub.Slot.Padding
+                        sub.Slot:SetPadding({Left = 16, Top = pad.Top, Right = 14, Bottom = pad.Bottom})
+                        lines[#lines + 1] = sub
+                    end
+                    first = false
+                else
+                    local text = U.text(info_rows, {text = row.text, wrap = false, note = row.note})
+                    cut(text); edge(text); paint(text, colour); text:SetToolTipText(FText(row.text))
+                    lines[#lines + 1] = text
+                end
             end
         end
         state.join = U.button(content, {label='Join', on_click=function()

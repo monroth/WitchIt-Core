@@ -52,7 +52,7 @@ local C={state=function() end,report=dofile('candidate/runtime-source/Core/repor
 dofile(root..'Core/tests/lib/scoped.lua')(R,C)
 dofile(root..'Core/game.lua')(R,C)
 local U=stand_in()
-for _,id in ipairs({'MapKit','RulesKit','EffectKit','WorldKit','MapMarkers','Pause','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus'}) do
+for _,id in ipairs({'MapKit','RulesKit','EffectKit','WorldKit','MapMarkers','Pause','BaseWorldPlus','FillAPotPlus','MatchRulesPlusPlus'}) do
     R.packages[id]=dofile(root..id..'/package.lua')(R,C,U)
 end
 assert(hooks>=245,'Every package registered all of its hooks')

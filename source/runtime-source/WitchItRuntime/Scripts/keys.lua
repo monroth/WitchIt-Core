@@ -211,14 +211,24 @@ return function(R,controller,emit)
         if modifier[code] then code,mask=modifier[code],0 end
         -- (only the shortcuts that work where the player is: a key may do another thing elsewhere)
         local at
-        for _,binding in pairs(bindings) do
-            for _,s in ipairs(binding.slots) do
-                if code==s.code and mask==s.mask then
-                    at=at or here()
-                    if works(binding,at) and (not types(code,mask) or not typing()) then R.call(binding.fn,s.chord) end
-                    break
+        local function run(want)
+            local ran=false
+            for _,binding in pairs(bindings) do
+                for _,s in ipairs(binding.slots) do
+                    if code==s.code and want==s.mask then
+                        at=at or here()
+                        if works(binding,at) and (not types(code,mask) or not typing()) then R.call(binding.fn,s.chord);ran=true end
+                        break
+                    end
                 end
             end
+            return ran
+        end
+        -- In a Playtest Shift is the game's own, held while playing: a key pressed with it and no shortcut of that
+        -- Shift chord there is the key alone (Anium 12-09: "k nor h works with shift in playtest").
+        if not run(mask) and mask==1 then
+            at=at or here()
+            if at.playtest then run(0) end
         end
     end)
 end
