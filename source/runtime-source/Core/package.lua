@@ -132,6 +132,7 @@ return function(R)
     dofile(dir..'game.lua')(R,C)
     C.files=dofile(dir..'files.lua')(R)
     C.report=dofile(dir..'report.lua')(R,C)
+    R.prepare_directory('../Reports')   -- (the reports' folder, Saved/Reports: report.lua)
     C.modes=dofile(dir..'modes.lua')(R,C)
     -- (the report's state of this moment: report.lua, with the session and every mod's states)
     function C.save_report() return C.report.save(dir..'../',C.report.now(current,states)) end

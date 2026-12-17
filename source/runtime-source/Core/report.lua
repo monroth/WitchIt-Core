@@ -4,7 +4,9 @@
 --   now(session, states)     the state of this moment as text: the session, what this server or its host said of
 --                            itself, the match options, every field of the game's own objects and online sessions,
 --                            the probes' answers and every mod's states (Core's C.state)
---   save(mods, now)          the archive in the player's Downloads folder (now: put in as now.txt); its path
+--   folder                   where reports are saved: the game's Saved/Reports, beside its crash reports (user 17.12:
+--                            «можно куда-то тоже в аппдату… аниум сказал что странно это что в downloads»); made at startup
+--   save(mods, now)          the archive in that folder (now: put in as now.txt); its path
 return function(R, C)
     local table32={}
     for i=0,255 do
@@ -49,9 +51,9 @@ return function(R, C)
         if folders[#folders] then add(files,'crashes/latest.dmp',crashes..folders[#folders]..'/UEMinidump.dmp') end
         return files
     end
+    local folder=(R.saved_root or ''):gsub('WitchItRuntime/$','Reports/')
     local function save(mods,now)
-        local home=(os.getenv('USERPROFILE') or os.getenv('HOME')):gsub('\\','/')
-        local path=home..'/Downloads/WitchItPlus-report-'..os.date('%Y%m%d-%H%M%S')..'.zip'
+        local path=folder..'WitchItPlus-report-'..os.date('%Y%m%d-%H%M%S')..'.zip'
         local files=collect(mods)
         if now then files[#files+1]={name='now.txt',bytes=now} end
         local ok,why=R.native.file_write(path,zip(files))
