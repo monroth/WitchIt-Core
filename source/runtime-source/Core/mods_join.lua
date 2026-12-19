@@ -36,6 +36,8 @@ return function(S)
         if not M.match_editable() then R.log('Core','Match mods: %s left as it is - a session keeps its mods to its end',R.mod_name(id));return end
         M.match_off[id]=off or nil;changed()
     end
+    -- Whether mod id is synced: every guest must have it (its manifest's sync; Core, always there, is not counted).
+    function M.synced(id) return id~='Core' and wires[id]~=nil end
     function M.host_has(id)
         local wire=wires[id]
         if wire==nil then return true end

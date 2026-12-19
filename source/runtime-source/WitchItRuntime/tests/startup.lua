@@ -4,7 +4,7 @@ local originalDofile=dofile
 local root='candidate/runtime-source/'
 local R={saved_root='/saved/',settings=function(_,d) return d end,json={decode=function() return {} end},on_asset = function() error('Startup must not await assets') end, native={
     file_read=function() return nil end,
-    file_list=function() return {'BaseWorldPlus','Core','CreativeSwitches','EditorTweaks','EffectKit','FillAPotPlus','MapKit','MapMarkers',
+    file_list=function() return {'BaseWorldPlus','Core','EditorTweaks','EffectKit','FillAPotPlus','MapKit','MapMarkers',
         'MatchRulesPlusPlus','Pause','PrivateCosmetics','RulesKit','UIKit','WindowKit','WitchItRuntime','WorldKit'} end},
     prepare_directory=function() end,log=function(_,text) if text:find('^Started') then started=true end end,call=function(fn,...) return fn(...) end,
     hooks_later=function(on) later=on end,install_next=function() return false end,hooks_waiting=function() return 0 end,installs_total=function() return 0 end}
@@ -30,7 +30,7 @@ local frames=0
 while frame do local f=frame;frame=nil;f();frames=frames+1;assert(frames<100) end
 assert(started and later==false,'The start ends and lets hooks go in at once again')
 -- Core and UIKit first; every other mod after the mods it needs (and after `after` ones), by name.
-assert(loaded[1]=='Core' and loaded[2]=='UIKit' and #loaded==15,table.concat(loaded,','))
+assert(loaded[1]=='Core' and loaded[2]=='UIKit' and #loaded==14,table.concat(loaded,','))
 local at={};for i,id in ipairs(loaded) do at[id]=i end
 for i,id in ipairs(loaded) do
     local m=originalDofile(root..id..'/manifest.lua')

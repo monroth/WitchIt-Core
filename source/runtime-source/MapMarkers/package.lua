@@ -37,7 +37,17 @@ return function(R,C,U)
     -- another marker, other, or of the map's other blocks, other nil: look.lua's M.changed),
     -- cleared(actor) (its block stops being this marker), together (while one is selected in the
     -- editor every marker of the kind is outlined, and its panel tells how many).
-    function M.kind(def) kinds[def.name]=def;if def.code then codes[def.code]=def end;known={} end
+    -- (def.owner: the mod that registers the kind)
+    function M.kind(def) def.owner=R.owner('MapMarkers');kinds[def.name]=def;if def.code then codes[def.code]=def end;known={} end
+    -- A kind is placed in Creative where its mod plays: on a server whose guests need that mod (user 19.12: a Creative
+    -- with a mod that places markers is no vanilla-friendly server) - its kinds are not offered where it is off.
+    function M.placeable(def) return C.session_of(def.owner).mode~='vanilla' end
+    C.mods.require(function(options)
+        if not C.creative(options) then return false end
+        local mods={}
+        for _,def in pairs(kinds) do if def.code then mods[def.owner]=true end end
+        return mods
+    end)
     -- Is the block one of def's carriers?
     function M.carries(def,actor)
         for _,path in ipairs(def.carriers) do if actor:IsA(path) then return true end end

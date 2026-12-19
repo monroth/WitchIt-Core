@@ -29,7 +29,7 @@ assert(files['RulesKit/rules/Removed.json'].Gone.kept and files['RulesKit/rules/
 session.role='client'
 hooks.OnSaved(page,'Guest')
 assert(not files['RulesKit/rules/Guest.json'],'Guests do not save')
-session.role='host';session.mode='vanilla'
+session.role='host';session.is_vanilla_session=true
 hooks.OnSaved(page,'Vanilla')
 assert(not files['RulesKit/rules/Vanilla.json'],'A vanilla session stays vanilla')
 print('PASS: mods\' rules are saved and loaded beside the native rules files')

@@ -6,7 +6,7 @@ return function(R,C,M)
     local aliases,list={},{}   -- palette item -> kind; kinds in code order
     local function ordered()
         list={}
-        for code=1,64 do local def=M.kindByCode(code);if def then list[#list+1]=def end end
+        for code=1,64 do local def=M.kindByCode(code);if def and M.placeable(def) then list[#list+1]=def end end
         return list
     end
     M.onEditor.post(M.path(M.CR,'WB_PropCollectionWidgetCreative','GetStructureTileViewDatas'),function(w,out,focus)

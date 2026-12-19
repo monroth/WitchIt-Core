@@ -24,18 +24,18 @@ assert(modeOf(session{gs=state('B_GameState_C'),mode_id='B_HideAndSeekGameMode_C
 present=false
 assert(modeOf(session{},map)=='B_ObjectiveGameMode_C','A module that is not there is no mode')
 present=true
--- Vanilla server always wins, for every role except offline menus.
-for _,role in ipairs({'host','client'}) do
- assert(modeOf(session{role=role,is_vanilla_session=true},map,'mod.mode')=='vanilla','A vanilla session overrides any mode or host publication')
-end
+-- A vanilla server is no mode (user 19.12): no mod mode plays it - the host's mode is the game's - and Creative stays
+-- Creative (each player's own Creative mods work there; the mods guests need are off in their own views, C.session_of).
+assert(modeOf(session{is_vanilla_session=true},map)=='B_ObjectiveGameMode_C','No mod mode plays a vanilla server')
+assert(modeOf(session{is_creative=true,is_vanilla_session=true,gs=state('B_CreativeGameState_C')},map)=='creative',
+ 'Creative on a vanilla server is Creative')
 -- Creative.
 assert(modeOf(session{is_creative=true,gs=state('B_CreativeGameState_C')},map)=='creative','Modded Creative enables the editor tools')
-assert(modeOf(session{role='offline',is_creative=true,is_vanilla_session=true},map)=='vanilla','Offline Creative respects the session decision')
-assert(modeOf(session{role='offline',is_creative=true,is_vanilla_session=false},map)=='creative')
+assert(modeOf(session{role='offline',is_creative=true,is_vanilla_session=true},map)=='creative','Offline Creative is Creative')
 -- Clients follow the host's publication; before it arrives they assume vanilla.
 assert(modeOf(session{role='client'},map)=='vanilla','Guests wait for the host publication')
 assert(modeOf(session{role='client'},map,'mod.mode')=='mod.mode','Guests follow the host')
 assert(modeOf(session{role='client'},map,'B_ObjectiveGameMode_C')=='B_ObjectiveGameMode_C')
 -- Menus outside a match.
 assert(modeOf(session{role='offline'},map)=='none','The main menu is in no mode')
-print('PASS session mode: a mod mode by the module\'s word, vanilla wins, Creative tools, guests follow the host')
+print('PASS session mode: a mod mode by the module\'s word, none on a vanilla server, Creative always Creative, guests follow the host')

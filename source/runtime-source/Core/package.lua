@@ -7,19 +7,24 @@ return function(R)
     local known   -- (the session's facts its listeners were last told, as one line: see refresh)
     local listeners={}
     local transport   -- (Core's side of the mod data channel: net.lua, made below)
-    -- The session as a mod sees it (owner: the mod; nil - the caller, from the stack). A synced mod a guest has and
-    -- its host does not plays as on a vanilla server there - the same as the host's Vanilla server box: each mod
-    -- already does nothing that a vanilla session must not have (user 11-21: nothing is taken from a guest).
+    -- The session as a mod sees it (owner: the mod; nil - the caller, from the stack). A synced mod - one every
+    -- guest must have - plays as on a vanilla server (mode 'vanilla') where the server is vanilla (the host's
+    -- Vanilla server box, or no mod its guests need) or its host has it not: each such mod already does nothing
+    -- that a vanilla session must not have (user 11-21: nothing is taken from a guest). A mod that is not synced
+    -- is each player's own and always sees the session as it is (user 19.12: Creative Tools on a vanilla server).
     local views={}
     function C.session_of(owner)
-        if current.role=='offline' or not owner or not C.mods or C.mods.host_has(owner) then return current end
+        if current.role=='offline' or not owner or not C.mods or not C.mods.synced(owner) then return current end
+        local why=not C.mods.host_has(owner) and 'the host has no '..R.mod_name(owner)..' in this match'
+            or current.is_vanilla_session and 'a vanilla server'
+        if not why then return current end
         local view=views[owner]
         if not view then
             view={}
             for k,v in pairs(current) do view[k]=v end
             view.is_vanilla_session,view.mode=true,'vanilla'
             views[owner]=view
-            C.state(owner,'Session','vanilla here - the host has no '..R.mod_name(owner)..' in this match')
+            C.state(owner,'Session','vanilla here - '..why)
         end
         return view
     end

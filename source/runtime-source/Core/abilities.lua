@@ -82,10 +82,10 @@ return function(R, C)
         return class
     end
     -- (a vanilla session is the game's own: its lists are never touched, so a player without mods
-    -- never gets a class only a mod has; the session's mode says which - audit 11-20)
+    -- never gets a class only a mod has; the session's vanilla flag says which - audit 11-20)
     -- (every player's own game: the game does not send these lists, each machine makes its own from the rules - live
     -- 11-21 a guest had only the game's; a guest's game has no game mode, so its pick-up lists stay the host's alone)
-    local function applies(s) return (s.role == 'host' or s.role == 'client') and s.mode ~= 'vanilla' and holder(s, 'AllowedHunterSkills') ~= nil end
+    local function applies(s) return (s.role == 'host' or s.role == 'client') and not s.is_vanilla_session and holder(s, 'AllowedHunterSkills') ~= nil end
 
     -- The player's own choice (the game keeps it by class name in its skin selection save - the game instance's
     -- SkinSlots, SelectedWitchMovementSkill and the like - and puts it in the slots without asking whether the match
@@ -136,7 +136,7 @@ return function(R, C)
     function A.apply()
         local s = C.session()
         if not applies(s) then
-            C.state('Core', 'Abilities lists', 'left as the game made them - ' .. (s.role == 'offline' and 'not in a match' or s.mode == 'vanilla' and 'vanilla session' or 'no game state yet'))
+            C.state('Core', 'Abilities lists', 'left as the game made them - ' .. (s.role == 'offline' and 'not in a match' or s.is_vanilla_session and 'vanilla session' or 'no game state yet'))
             if next(abilities) == nil and next(taken) == nil then return end
             if s.role == 'offline' then choices(s, nil)
             elseif holder(s, 'AllowedHunterSkills') and holder(s, 'AllowedWitchSkills') then

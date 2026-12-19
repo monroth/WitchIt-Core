@@ -87,7 +87,7 @@ session={role='client',gs=gs};gs.updated=0;A.apply();assert(gs.updated==1 and na
 local menu=game.stub('/Script/Engine.GameStateBase',{updated=0,IsA=function() return false end})   -- (no SkillsUpdated: calling it fails)
 off.ExampleMod=true;session={role='host',gs=gs,gm=gm};A.apply();assert(not names():find('Nitro'),'A mod left out of this match (Match mods) offers none of its abilities (live VM2 24.11)');off.ExampleMod=nil;A.apply()
 session={role='client',gs=menu};A.apply()
-session={role='host',gs=gs,gm=gm,mode='vanilla'};gs.updated=0;A.apply();assert(gs.updated==0,'A vanilla session keeps the game\'s own lists: no player without mods gets a mod\'s class')
+session={role='host',gs=gs,gm=gm,mode='B_ObjectiveGameMode_C',is_vanilla_session=true};gs.updated=0;A.apply();assert(gs.updated==0,'A vanilla session keeps the game\'s own lists: no player without mods gets a mod\'s class')
 
 -- Types: handed out in the order abilities register, each its own (live 11-22 Sensor and Rewind once came to one
 -- type), within what a guest's game receives whole (E_SkillRuleType goes in 5 bits, 0-31, the game's own 0-16). A

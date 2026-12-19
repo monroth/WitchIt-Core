@@ -56,7 +56,7 @@ return function(R, C, U, I, B)
     -- every skill: other rows replace them).
     local built = {}   -- list address -> {place, widgets, paints}
     local function show(b)
-        local vanilla = C.session().mode == 'vanilla'
+        local vanilla = C.session().is_vanilla_session
         for _, w in ipairs(b.widgets) do if R.valid(w) then w:SetVisibility(vanilla and 1 or 0) end end
         if not vanilla then for _, paint in ipairs(b.paints) do paint() end end
     end
@@ -109,7 +109,7 @@ return function(R, C, U, I, B)
             end
         end
         -- (live 11-20 a guest's skill page had none of the mods' rows: which rows a page got, and the mode)
-        C.state('RulesKit', 'Rules page ' .. tostring(where), C.session().mode == 'vanilla' and 'mods\' rules hidden - a vanilla session'
+        C.state('RulesKit', 'Rules page ' .. tostring(where), C.session().is_vanilla_session and 'mods\' rules hidden - a vanilla session'
             or ('mods with rules here: %d'):format(#rulesAt(where)))
         show(b)
     end
@@ -143,7 +143,7 @@ return function(R, C, U, I, B)
     -- The game's reset buttons reset the mods' rules too: Reset all every rule, a skill's or a power-up's
     -- page its own (not on a vanilla server: the mods' rules do not apply there).
     local function reset(page)
-        if C.session().mode ~= 'vanilla' then R.log('RulesKit', 'Reset rules: %s', page or 'all'); B.reset(page)
+        if not C.session().is_vanilla_session then R.log('RulesKit', 'Reset rules: %s', page or 'all'); B.reset(page)
         else R.log('RulesKit', 'Reset rules of the mods skipped: a vanilla session') end
     end
     R.post(TABS .. ':ResetAllToDefault', function() reset(nil) end)

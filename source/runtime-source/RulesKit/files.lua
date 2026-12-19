@@ -2,7 +2,7 @@
 -- RulesKit/rules/<name>.json beside it, with one section per mod that declared rules.
 return function(R,C,B)
     local PAGE='/Game/UserInterface/Play/GameRules/WB_SaveLoadGameRules.WB_SaveLoadGameRules_C:'
-    local hooks=C.scoped(function(s) return s.mode~='vanilla' and C.owns(s) end)
+    local hooks=C.scoped(function(s) return not s.is_vanilla_session and C.owns(s) end)
     local function path(name) return 'RulesKit/rules/'..(type(name)=='string' and name or name:ToString())..'.json' end
     R.prepare_directory('RulesKit/rules')
     hooks.post(PAGE..'OnSaved',function(_,name)
