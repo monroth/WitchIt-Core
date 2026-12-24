@@ -303,7 +303,10 @@ return function(R, C, K, M)
     function K.on_renamed(fn) renamed[#renamed + 1] = fn end
     local function rename(old, new)
         local name = new and K.fullName(new)
-        if name and old and name ~= old then for _, fn in ipairs(renamed) do fn(old, name) end end
+        if name and old and name ~= old then
+            K.became(old, name)
+            for _, fn in ipairs(renamed) do fn(old, name) end
+        end
     end
     -- Replace: the objects of list go and make(pose) puts a new one in each one's place (pose: its path, loc, rot,
     -- scale) - the old ones first, so at the game's object limit there is room for the new ones (user 11-20: 1334

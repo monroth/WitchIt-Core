@@ -91,6 +91,10 @@ at={'creative'}
 field.focus=true;input(71,0);assert(edited==0,'a letter typed into a text field does nothing')
 field.focus=false;input(71,0);assert(edited==1,'a letter with no text field typing does the action')
 down[71]=true;assert(R.key_held('cto.group'));down[71]=nil;assert(not R.key_held('cto.group'))
+-- Held in a text field it types too: nothing is held (Anium 20.12: "m" showed Measure); the field is looked for once a press.
+field.focus=true;down[71]=true;assert(not R.key_held('cto.group'),'a letter being typed is not held')
+field.focus=false;assert(not R.key_held('cto.group'),'the same press goes on typing')
+down[71]=nil;assert(not R.key_held('cto.group'));down[71]=true;assert(R.key_held('cto.group'),'the next press holds');down[71]=nil
 -- A key press as a chord: what the Key Bindings list writes, and what the shortcuts read back.
 assert(R.chord(71,2)=='Ctrl+G' and R.chord(57,0)=='9' and R.chord(33,1)=='Shift+PageUp' and R.chord(189,0)=='Hyphen')
 assert(R.chord(250,0)==nil,'a nameless key is no chord')

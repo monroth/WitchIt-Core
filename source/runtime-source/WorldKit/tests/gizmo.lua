@@ -107,13 +107,14 @@ assert(finished and not gz.dragging(), 'let go: the drag is finished')
 h1.pos = v3(0, 0, 0)
 
 -- A point that turns: moved while the game's gizmo moves; the game's key (Q: its ModifyMode) to turning shows the
--- game's turning gizmo instead (user 04.12: Q switched only the game's), turned as the point; the white rod its front.
+-- game's turning gizmo instead (user 04.12: Q switched only the game's), turned as the point; the white rod its front,
+-- while it turns only (Anium 20.12: "idk whats the white line with the purple pivot").
 local turned
 local h3 = { id = 'c', pos = v3(0, 0, 0), frame = { Pitch = 0, Yaw = 90, Roll = 0 }, move = function() end, turn = function(r) turned = r end }
 mouse = { 0, 0 }
 pc.ModifyMode = 0
 out = gz.update(pc, { h3 }, false)
-assert(not find('B_RotationGizmo') and not move.hidden and keys(out).gzfront, 'the game\'s gizmo moving: ours moves, its front shown')
+assert(not find('B_RotationGizmo') and not move.hidden and not keys(out).gzfrontc, 'the game\'s gizmo moving: ours moves, no white line')
 -- (its ball the game's own, in the handle's colour: magenta unless the handle is cyan - user 12-14)
 assert(not keys(out).gzball and move.Uniform.colour.X == 1 and move.Uniform.colour.Y == 0 and move.Uniform.colour.Z == 1, 'the game\'s ball, magenta')
 h1.colour = { R = 0, G = 1, B = 1, A = 1 };gz.update(pc, { h1 }, false)
@@ -124,7 +125,7 @@ out = gz.update(pc, { h3 }, false)
 local turn = find('B_RotationGizmo')
 assert(turn and not turn.hidden and turn.rot.Yaw == 90 and turn.scale.X == 1, 'Q to turning: the turning gizmo, turned as the point')
 assert(move.hidden, 'and not the moving one: one at a time, as the game\'s')
-assert(keys(out).gzfront, 'its front is shown')
+assert(keys(out).gzfrontc, 'its front is shown: how far it is turned')
 -- (its ring round its own Y: the quarter between its Z and X nearest the camera, 49.5 out - on the screen from
 -- straight up to the left here; its middle under the mouse lights that ring as the game lights it)
 mouse = { 500 - 49.5 * math.sin(math.pi / 4), 500 - 49.5 * math.cos(math.pi / 4) }
@@ -137,6 +138,39 @@ gz.update(pc, { h3 }, false)
 gz.update(pc, { h1 }, false)
 assert(turn.hidden and move.hidden, 'a point that does not turn: no gizmo while the game\'s turns (user 09.12: Q on all)')
 pc.ModifyMode = 0
+
+-- A tool's own two points (Anium 20.12, Array: "both of them visible at the same time, because its hard to spot the tiny
+-- dot"): each its gizmo, in its colour; a drag on the second's part picks it; the points between are dots as before.
+do
+    local gz2 = K.newGizmo({ snap = function() return 0, 0 end, click = function() return false end })
+    local first = #actors
+    local seen
+    local turnPoint = { id = 'turnpoint', gizmo = true, pos = v3(0, 0, 0), frame = { Pitch = 0, Yaw = 0, Roll = 0 }, move = function() end, turn = function() end }
+    local copy = { id = 'copy', gizmo = true, colour = { R = 0, G = 1, B = 1, A = 1 }, pos = v3(0, 200, 0), move = function(p) seen = p end }
+    local dot = { id = 'dot', pos = v3(0, 0, 300), move = function() end }
+    mouse = { 0, 0 }
+    local out = gz2.update(pc, { turnPoint, dot, copy }, false)
+    local one, two = actors[first + 1], actors[first + 2]
+    assert(#actors == first + 2 and not one.hidden and not two.hidden and one.at.Y == 0 and two.at.Y == 200, 'both gizmos at once, each at its point')
+    assert(one.Uniform.colour.X == 1 and two.Uniform.colour.X == 0 and two.Uniform.colour.Y == 1, 'one ball magenta, one cyan')
+    assert(keys(out).gzodot and not keys(out).gzocopy and not keys(out).gzoturnpoint, 'only the point without a gizmo is a dot')
+    mouse = { 745, 500 }; gz2.update(pc, { turnPoint, dot, copy }, false)
+    assert(gz2.wants() and two.Y.opacity == 1 and one.Y.opacity == .5 and gz2.active() == 'turnpoint', 'the second\'s arrow under the mouse is lit, the first\'s is not')
+    gz2.update(pc, { turnPoint, dot, copy }, true)
+    assert(gz2.active() == 'copy' and gz2.dragging(), 'a press on it picks and drags the second at once')
+    mouse = { 775, 500 }; gz2.update(pc, { turnPoint, dot, copy }, true)
+    assert(math.abs(seen.Y - 230) < 1e-6 and two.at.Y == 230 and one.at.Y == 0, 'it moves, the first stays')
+    gz2.update(pc, { turnPoint, dot, copy }, false)
+    assert(not one.hidden and not two.hidden and #actors == first + 2, 'both stay shown, no more actors made')
+    pc.ModifyMode = 1; mouse = { 0, 0 }; out = gz2.update(pc, { turnPoint, dot, copy }, false)
+    assert(one.hidden and two.hidden and #actors == first + 3 and not actors[first + 3].hidden, 'turning: the one that turns shows its rings')
+    pc.ModifyMode = 0
+    copy.pos = v3(0, 5, 0); gz2.update(pc, { turnPoint, dot, copy }, false)
+    assert(not one.hidden and two.hidden, 'two points in one place: one gizmo')
+    copy.pos = v3(0, 200, 0); gz2.dismiss()
+    assert(one.hidden and two.hidden, 'its x puts both away')
+    gz2.hide()
+end
 
 -- TODO 309: its x puts it away; the points stay dots; the same points again keep it away ...
 gz.dismiss()
@@ -245,4 +279,4 @@ assert(line.parent == nil and body.parent == nil, 'no longer wanted: let go of t
 MK:clear()
 assert(live() <= 32, 'cleared: only the spares wait (' .. live() .. ')')
 for _, a in ipairs(actors) do assert(a.gone or not a.mesh or a.hidden, 'cleared: nothing shown') end
-print('PASS gizmo: the game\'s own, in the level; put away until a dot is clicked or the points change')
+print('PASS gizmo: the game\'s own, in the level, a tool\'s two at once; put away until a dot is clicked or the points change')

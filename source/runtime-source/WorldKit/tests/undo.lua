@@ -120,3 +120,20 @@ do
     assert(K.undo.count()==2 and K.undo.top()=='move','the game\'s own drag is a move step')
 end
 print('PASS a claimed press is no game move step')
+-- An object that is another one now is found by its old names (24.12): undo placed a deleted one again under a new
+-- name - an earlier step of the undo (its place, its move) and what an editor keeps by name follow it.
+do
+    local K=dofile('candidate/runtime-source/WorldKit/package.lua')(R,C)
+    local level={}
+    local find=StaticFindObject
+    StaticFindObject=function(p) return level[p] end
+    level.C='third'
+    assert(K.resolve('A')==nil)
+    K.became('A','B');K.became('B','C')
+    assert(K.resolve('A')=='third' and K.resolve('B')=='third','by the first name and by the second')
+    level.B='new B';K.became('C','B')   -- (a name used again: the object that has it now)
+    assert(K.resolve('B')=='new B' and K.resolve('A')=='new B' and K.resolve('C')=='new B','a name used again leads to the last one, never round')
+    ends();assert(K.resolve('A')==nil,'another level: forgotten')
+    StaticFindObject=find
+end
+print('PASS an object is found by the names it had')

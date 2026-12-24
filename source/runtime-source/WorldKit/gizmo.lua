@@ -16,11 +16,15 @@
   As the game's own gizmo, it shows one of the two at a time: the game's key for it (Q, its ModifyMode) switches
   between moving and turning (user 04.12: Q switched only the game's gizmo); while turning, a handle that cannot turn
   shows no gizmo (user 09.12: its straight arrows next to the rings - "Q does not work on all").
-    white rod                   the handle's front (+X) - which way it faces
-  The other handles are dots (WorldKit marks); clicking one picks it. With "Click in the level moves the point" on, a click anywhere else
+    white rod (while turning)   the handle's front (+X) - how far it is turned (Anium 20.12: "idk whats the white line
+                                with the purple pivot" - while moving it told nothing)
+  A tool's own points (gizmo = true: Array's turn point and first copy ...) each show their gizmo, all at the same time
+  (Anium 20.12: "both of them visible at the same time, because its hard to spot the tiny dot"); a drag on any of them
+  picks it. The other handles are dots (WorldKit marks); clicking one picks it. With "Click in the level moves the point" on, a click anywhere else
   puts the picked handle there. Its clicks are claimed from the game's (WorldKit's claimed world clicks) only over its parts.
 
   handle = { id, pos = {X,Y,Z}, frame = rotator or nil, label, colour = K.GIZMO_SECOND or nil (its ball; nil: K.GIZMO_FIRST),
+             gizmo = true (its gizmo shown though another point is picked),
              move = function(newPos), turn = function(newRotator), done = function() }
   opts: snap() -> step (cm), angle (degrees) for dragging (0: free); click() -> true when a click in
   the level moves the picked point.
@@ -124,7 +128,9 @@ local function parts(pc, h)
             end
             P.rings[i] = { id = "r" .. a[1], n = F[i], pts = pts }
         end
-        P.front = vadd(h.pos, vmul(F[1], ARROW_TO * s))
+        if turning then
+            P.front = vadd(h.pos, vmul(F[1], ARROW_TO * s))
+        end
     end
     return P
 end
@@ -205,21 +211,25 @@ local function dragTo(pc, h, mx, my)
 end
 
 -- ---------------------------------------------------------------- the game's gizmo actors in the level
--- One moving and one turning actor per level, made when first shown; their collision off (the game's own traces
--- never take them for its gizmo - its TransformTrace takes any B_BaseGizmo it hits). The part under the mouse or
+-- One moving and one turning actor for each gizmo shown at a time (a slot), made when first shown; their collision off
+-- (the game's own traces never take them for its gizmo - its TransformTrace takes any B_BaseGizmo it hits). The part under the mouse or
 -- dragged is lit as the game lights its own (each part's Color and Opacity, as B_BaseGizmo's SetColor sets them);
 -- the ball, unlit, is the handle's colour.
-local A = { level = nil, on = {} }
-local function actor(which)
-    local level = U.levelKey()
-    if A.level ~= level then A = { level = level, on = {} } end   -- (another level's are gone with it)
+local level, slots = nil, {}
+local function slot(i)
+    local now = U.levelKey()
+    if level ~= now then level, slots = now, {} end   -- (another level's are gone with it)
+    slots[i] = slots[i] or { on = {} }
+    return slots[i]
+end
+local function actor(A, which)
     local a = A[which]
     if a and R.valid(a) then return a end
     a = U.drawActor(which == "move" and MOVE or TURN)
     A[which], A.on[which], A.lit = a, false, nil
     return a
 end
-local function light(hot, colour)
+local function light(A, hot, colour)
     for which, list in pairs(PARTS) do
         local a = A[which]
         if a and R.valid(a) then
@@ -235,8 +245,8 @@ local function light(hot, colour)
         end
     end
 end
-local function place(which, pos, rot, s)
-    local a = actor(which)
+local function place(A, which, pos, rot, s)
+    local a = actor(A, which)
     if not a then return end
     local at = table.concat({ pos.X, pos.Y, pos.Z, rot.Pitch, rot.Yaw, rot.Roll, s }, " ")
     if A[which .. "At"] ~= at then
@@ -246,28 +256,37 @@ local function place(which, pos, rot, s)
     end
     if not A.on[which] then A.on[which] = true; a:SetActorHiddenInGame(false) end
 end
-local function hideOne(which)
-    if A.level ~= U.levelKey() or not A.on[which] then return end
+local function hideOne(A, which)
+    if not A.on[which] then return end
     A.on[which] = false
     if R.valid(A[which]) then A[which]:SetActorHiddenInGame(true) end
 end
-local function hide() hideOne("move"); hideOne("turn") end
-local function draw(h, P, hot)
-    if P.axes[1] then place("move", h.pos, h.axes or ZERO, P.s) else hideOne("move") end
-    if P.rings[1] then place("turn", h.pos, h.frame, P.s) else hideOne("turn") end
+-- (the gizmos from the i-th on)
+local function hide(i)
+    if level ~= U.levelKey() then return end
+    for k = i or 1, #slots do hideOne(slots[k], "move"); hideOne(slots[k], "turn") end
+end
+local function draw(A, h, P, hot)
+    if P.axes[1] then place(A, "move", h.pos, h.axes or ZERO, P.s) else hideOne(A, "move") end
+    if P.rings[1] then place(A, "turn", h.pos, h.frame, P.s) else hideOne(A, "turn") end
     local colour = h.colour or K.GIZMO_FIRST
     local lit = (hot or "") .. " " .. colour.R .. colour.G .. colour.B
-    if A.lit ~= lit then A.lit = lit; light(hot, colour) end
+    if A.lit ~= lit then A.lit = lit; light(A, hot, colour) end
 end
 
--- the marks with the gizmo: the front of a handle that turns, and the other handles' dots
-local function marks(h, P, handles, out)
-    if P and P.front then
-        out[#out + 1] = { key = "gzfront", a = h.pos, b = P.front, color = WHITE, size = 3, kind = "line" }
-        out[#out + 1] = { key = "gzfronttip", pos = P.front, color = WHITE, size = 7, kind = "dot" }
+-- the marks with the gizmos shown: the fronts of the handles turned, and the dots of the handles without one
+local function marks(shown, handles, out)
+    local has = {}
+    for _, g in ipairs(shown) do
+        local h, P = g.h, g.P
+        has[h.id] = h.id == G.active or P.axes[1] ~= nil or P.rings[1] ~= nil
+        if P.front then
+            out[#out + 1] = { key = "gzfront" .. h.id, a = h.pos, b = P.front, color = WHITE, size = 3, kind = "line" }
+            out[#out + 1] = { key = "gzfronttip" .. h.id, pos = P.front, color = WHITE, size = 7, kind = "dot" }
+        end
     end
     for _, o in ipairs(handles) do   -- (small dots so they look clickable)
-        if not h or o.id ~= h.id then out[#out + 1] = { key = "gzo" .. o.id, pos = o.pos, color = o.colour or K.GIZMO_FIRST, size = 9, kind = "dot" } end
+        if not has[o.id] then out[#out + 1] = { key = "gzo" .. o.id, pos = o.pos, color = o.colour or K.GIZMO_FIRST, size = 9, kind = "dot" } end
     end
 end
 
@@ -309,11 +328,18 @@ local function update(pc, handles, pressed)
             end
         end
         G.wasDown = pressed == true
-        marks(nil, nil, handles, out)
+        marks({}, handles, out)
         return out, consumed, finished
     end
     local mx, my = mousePx(pc)
+    -- The gizmos shown, in the handles' order: the picked point's, and those of the tool's own points (one on the picked
+    -- point's ball stays a dot: two gizmos in one place would only flicker).
     local P = parts(pc, h)
+    local shown = {}
+    for _, o in ipairs(handles) do
+        if o.id == h.id then shown[#shown + 1] = { h = h, P = P }
+        elseif o.gizmo and vlen(vsub(o.pos, h.pos)) > BALL * P.s then shown[#shown + 1] = { h = o, P = parts(pc, o) } end
+    end
     local consumed, finished = false, false
     local down = pressed == true
     if G.drag then
@@ -321,22 +347,30 @@ local function update(pc, handles, pressed)
         if down then
             dragTo(pc, h, mx, my)
             G.drag.pos = h.pos
-            P = parts(pc, h)
+            for _, g in ipairs(shown) do if g.h == h then g.P = parts(pc, h) end end
         else
             G.drag = nil; finished = G.changed; G.changed = false
             if h.done then h.done() end
         end
     else
+        -- (the picked point's gizmo first; a part of another's: a press on it picks that point)
+        local over = { h = h, P = P }
         G.hover = pick(pc, h, P, mx, my)
+        for _, g in ipairs(shown) do
+            if G.hover then break end
+            if g.h ~= h then G.hover = pick(pc, g.h, g.P, mx, my); over = G.hover and g or over end
+        end
+        G.over = over.h.id
         -- (another handle's dot under the mouse: a click picks it)
         G.near = nil
         for _, o in ipairs(handles) do
             local x, y = screen(pc, o.pos)
-            if x and o.id ~= G.active and math.sqrt((mx - x) ^ 2 + (my - y) ^ 2) < 12 then G.near = o.id end
+            if x and o.id ~= h.id and math.sqrt((mx - x) ^ 2 + (my - y) ^ 2) < 12 then G.near = o.id end
         end
         if down and not G.wasDown then
             if G.hover then
-                G.drag = startDrag(pc, h, P, G.hover, mx, my)
+                h, G.active = over.h, over.h.id
+                G.drag = startDrag(pc, h, over.P, G.hover, mx, my)
                 if G.drag then G.drag.handle = h end
                 consumed = G.drag ~= nil   -- (no drag began: the press is not the gizmo's)
             else
@@ -358,8 +392,11 @@ local function update(pc, handles, pressed)
         end
     end
     G.wasDown = down
-    draw(h, P, (G.drag and G.drag.part) or G.hover)
-    marks(h, P, handles, out)
+    for i, g in ipairs(shown) do
+        draw(slot(i), g.h, g.P, G.drag and G.drag.id == g.h.id and G.drag.part or not G.drag and G.over == g.h.id and G.hover or nil)
+    end
+    hide(#shown + 1)
+    marks(shown, handles, out)
     return out, consumed, finished
 end
 

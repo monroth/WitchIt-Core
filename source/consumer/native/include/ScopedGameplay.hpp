@@ -439,7 +439,11 @@ class ScopedGameplay final:public std::enable_shared_from_this<ScopedGameplay> {
   if(op=="respawn_probe")return engine_.respawn_probe(s,static_cast<UObject*>(s.object(2)),static_cast<UObject*>(s.object(3)),
    {number(s,4),number(s,5),number(s,6)},{number(s,7),number(s,8),number(s,9)},number(s,10),number(s,11));
   if(op=="actor_bounds"){return engine_.actor_bounds(s,static_cast<UObject*>(s.object(2)));}
-  if(op=="key_down"){auto v=s.read(2);require(v.kind==UE4SS_LUA_VALUE_INTEGER && v.integer_value>0 && v.integer_value<256);s.boolean((GetAsyncKeyState(static_cast<int>(v.integer_value))&0x8000)!=0);return 1;}
+  // (the keyboard is the game's only while its window is in front, as for the presses: "m" typed in another program
+  // showed Measure, Anium 20.12)
+  if(op=="key_down"){auto v=s.read(2);require(v.kind==UE4SS_LUA_VALUE_INTEGER && v.integer_value>0 && v.integer_value<256);
+   DWORD front{};GetWindowThreadProcessId(GetForegroundWindow(),&front);
+   s.boolean(front==GetCurrentProcessId() && (GetAsyncKeyState(static_cast<int>(v.integer_value))&0x8000)!=0);return 1;}
   if(op=="widget_rect"){return engine_.widget_rect(s,static_cast<UObject*>(s.object(2)));}
   if(op=="input_mark"){s.integer(input_.mark());return 1;}
   if(op=="world_context") {

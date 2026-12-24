@@ -158,8 +158,14 @@ return function(R, C, K, M)
     function K.fullName(a)
         return a:GetFullName():match("^%S+%s+(.+)$")
     end
+    -- An object that is another one now (undo placed a deleted one again, Replace put a new one in its place: actions.lua
+    -- tells it here) is found by the names it had too: an earlier undo step, a group, a lever's link name it as it was.
+    local became = {}
+    R.on("world_end", function() became = {} end)
+    function K.became(old, new) became[old], became[new] = new, nil end
     function K.resolve(path)
         if type(path) ~= "string" then return nil end
+        while became[path] do path = became[path] end
         return R.valid(StaticFindObject(path))
     end
     function K.nameOf(a)

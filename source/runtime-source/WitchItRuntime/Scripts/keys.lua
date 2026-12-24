@@ -183,12 +183,29 @@ return function(R,controller,emit)
         end
         return out
     end
+    local function types(code,mask) return mask&6==0 and (code>=48 and code<=57 or code>=65 and code<=90) end
+    -- Has a text field the keyboard?
+    function R.typing()
+        for _,class in ipairs({'EditableTextBox','EditableText','MultiLineEditableTextBox','MultiLineEditableText'}) do
+            for _,field in ipairs(FindAllOf(class) or {}) do if field:HasKeyboardFocus() then return true end end
+        end
+        return false
+    end
+    -- (a letter typed in a text field holds nothing: Anium 20.12, "m" showed Measure. Asked once a press - it looks
+    -- through the game's fields.)
+    local typed={}
+    local function pressed(s)
+        if not R.native.key_down(s.code) then typed[s.code]=nil;return false end
+        if not types(s.code,s.mask) then return true end
+        if typed[s.code]==nil then typed[s.code]=R.typing() end
+        return not typed[s.code]
+    end
     -- Is a slot's chord held now (an action done while its key is held)? Read from the keyboard
     -- itself, as the presses are: in Creative the edit screen's widgets take keys before the
     -- player's input sees them.
     function R.key_held(id)
         for _,s in ipairs(bindings[id].slots) do
-            if s.code and R.native.key_down(s.code) then
+            if s.code and pressed(s) then
                 local all=true
                 for _,m in ipairs(MODIFIERS) do if s.mask&m.bit~=0 and not R.native.key_down(m.code) then all=false end end
                 if all then return true end
@@ -196,14 +213,8 @@ return function(R,controller,emit)
         end
         return false
     end
-    local function types(code,mask) return mask&6==0 and (code>=48 and code<=57 or code>=65 and code<=90) end
-    local function typing()
-        for _,class in ipairs({'EditableTextBox','EditableText','MultiLineEditableTextBox','MultiLineEditableText'}) do
-            for _,field in ipairs(FindAllOf(class) or {}) do if field:HasKeyboardFocus() then return true end end
-        end
-        return false
-    end
     R.native.on_input(function(code,mask)
+        typed[code]=nil
         if capture then capture(code,mask);return end
         local player=controller()
         if not player then return end
@@ -217,7 +228,7 @@ return function(R,controller,emit)
                 for _,s in ipairs(binding.slots) do
                     if code==s.code and want==s.mask then
                         at=at or here()
-                        if works(binding,at) and (not types(code,mask) or not typing()) then R.call(binding.fn,s.chord);ran=true end
+                        if works(binding,at) and (not types(code,mask) or not R.typing()) then R.call(binding.fn,s.chord);ran=true end
                         break
                     end
                 end
