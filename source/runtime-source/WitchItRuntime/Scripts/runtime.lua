@@ -230,7 +230,8 @@ return function()
     function R.local_player() return world,pc end
     function R.find_all(path)
         local class=R.valid(StaticFindObject(path))
-        if not class or not world then return {} end
+        -- (a guest changing rounds is between worlds: the old one is gone before the next one begins)
+        if not class or not R.valid(world) then return {} end
         local out={}
         if class:IsChildOf(StaticFindObject('/Script/Engine.Actor')) then
             gameplay:GetAllActorsOfClass(world,class,out)
@@ -249,12 +250,14 @@ return function()
         return out
     end
     function R.find(path) return R.find_all(path)[1] end
-    -- A picture from a PNG file (a mod's own icons) as a texture: loaded once, kept while valid.
+    -- A picture from a PNG file (a mod's own icons) as a texture: loaded once, kept while valid. It needs no world
+    -- (a guest's abilities are made again between two worlds).
     local pictures={}
     function R.picture(file)
         local texture=pictures[file] and R.valid(pictures[file])
         if texture then return texture end
-        texture=R.valid(StaticFindObject('/Script/Engine.Default__KismetRenderingLibrary'):ImportFileAsTexture2D(world,file))
+        local images=StaticFindObject('/Script/Engine.Default__KismetRenderingLibrary')
+        texture=R.valid(images:ImportFileAsTexture2D(images,file))
         pictures[file]=texture
         return texture
     end

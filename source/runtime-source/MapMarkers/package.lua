@@ -55,7 +55,7 @@ return function(R,C,U)
     end
     -- The block placed for markers: the green screen, a plain block that does nothing in the game.
     M.GREEN_SCREEN='/Game/Blueprints/StaticProps/Placeable/StaticProps/BP_Greenscreen.BP_Greenscreen_C'
-    -- (the rune stone: the carrier of older maps' markers, World edits' witch respawn points and teleporters)
+    -- (the rune stone: the carrier of older maps' markers, witch respawn points and World edits' teleporters)
     M.RUNE_STONE='/Game/Blueprints/StaticProps/Placeable/StaticProps/BP_WitchRuneStone01.BP_WitchRuneStone01_C'
     function M.kindOf(info) return info and kinds[info.kind] end
     function M.kindByCode(code) return codes[code] end

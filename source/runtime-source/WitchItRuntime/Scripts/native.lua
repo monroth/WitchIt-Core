@@ -65,6 +65,21 @@ return function(R)
     function N.map_record_take(file) return WitchItNativeMapRecord('take',file) end
     function N.clipboard_get() return WitchItNativeClipboard('read') end
     function N.clipboard_set(bytes) return WitchItNativeClipboard('write',bytes) end
+    -- Words between players' games over Steam (NativePeers.hpp): to a player's Steam id, up to 512 KB, whole and in order;
+    -- Steam's result, 1: on its way. A game hears only the players it accepts, and a word is lost when that does not
+    -- happen in ten seconds: accept is for every second. It is lost too when either game's Steam is not ready yet: ready
+    -- is to be asked first, until it says so. An error: no Steam here.
+    local function peers(...)
+        local a,b=WitchItNativePeers(...)
+        if a==nil and b then error(b,0) end
+        return a,b
+    end
+    function N.peer_send(steam,text) return (peers('send',steam,text)) end
+    function N.peer_receive() return peers('receive') end   -- who, text; nil: none waits
+    function N.peer_ready() return peers('ready') end                  -- whether Steam can reach players by now; else why not
+    function N.peer_accept(steam) return (peers('accept',steam)) end   -- whether there is a connection, or one being made
+    function N.peer_way(steam) return (peers('way',steam)) end         -- how it stands with it, in words
+    function N.peer_friend(steam) return (peers('friend',steam)) end
     -- Layout saves and loads, as the native producer sees them (the game's own functions).
     --   save(phase,autosave,name,target,success): 'entry', then 'complete' with the written file.
     --   load(phase,target,success,name,world): 'return' once the layout is read and applied.

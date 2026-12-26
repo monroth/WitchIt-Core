@@ -119,7 +119,50 @@ do
     R.native.key_down=function() return false end;pres[FIRE..'8'](pc);hooks[STOP](pc)
     assert(K.undo.count()==2 and K.undo.top()=='move','the game\'s own drag is a move step')
 end
-print('PASS a claimed press is no game move step')
+-- The game's Transform panel (TODO 404: a typed size stayed when the step before it was undone): a number typed, a
+-- reset, the lock button - each a step of what it moved; a number left as it was, or a tool's own change, is none.
+do
+    local TAB='/Game/Blueprints/Gamemodes/CreativeMode/PlacementAndEditUI/Tabs/WB_WorldSettingsTab.WB_WorldSettingsTab_C'
+    local PANEL=TAB..':ExecuteUbergraph_WB_WorldSettingsTab'
+    local tab=game.stub(TAB,{OwningCreativePlayerController=pc})
+    local box={name='Box',at=0,size=1};local other={name='Other',at=5,size=1}
+    local put
+    K.selection=function() return {box,other} end
+    K.fullName=function(a) return a.name end
+    K.resolve=function(p) return p=='Box' and box or p=='Other' and other or nil end
+    K.getLoc=function(a) return {X=a.at,Y=0,Z=0} end
+    K.getScale=function(a) return {X=a.size,Y=a.size,Z=a.size} end
+    K.moveMany=function(_,list) put=list end
+    ends()
+    pres[PANEL](tab);box.size=5;hooks[PANEL](tab)
+    assert(K.undo.count()==1 and K.undo.top()=='transform','a typed size is a step: '..tostring(K.undo.top()))
+    pres[PANEL](tab);box.at,other.at=100,105;hooks[PANEL](tab)
+    pres[PANEL](tab);box.at=100.004;hooks[PANEL](tab)   -- (the box left: the number it shows, rounded)
+    assert(K.undo.count()==2,'a number left as it was is no step')
+    K.undo.begin('tool');pres[PANEL](tab);box.at=300;hooks[PANEL](tab);K.undo.finish()
+    assert(K.undo.count()==2,'within a tool\'s action: the tool\'s own')
+    K.undo.last(pc)
+    assert(#put==2 and put[1][1]==box and put[1][2].X==0 and put[2][2].X==5,'the place: both of the selection go back')
+    K.undo.last(pc)
+    assert(#put==1 and put[1][1]==box and put[1][4].X==1,'the size: what it was before')
+end
+print('PASS a claimed press is no game move step; the Transform panel is a step')
+-- The Transform panel's numbers follow what an undo or a tool did to the selected objects (live VM2 26.12: they stayed,
+-- and a box left gives the object the number it shows); objects you did not select are none of it.
+do
+    local K=dofile('candidate/runtime-source/WorldKit/package.lua')(R,C)
+    local function thing(n) local a=actor(n);a.GetFullName=function() return 'Actor '..n end;a.K2_SetActorTransform=function(_,T) a.T=T end;return a end
+    local mine,other=thing(1),thing(2)
+    local shown,sent=0,0
+    K.selection=function() return {mine} end
+    K.getLoc=function() return {X=0,Y=0,Z=0} end;K.getRot=function() return {Pitch=0,Yaw=0,Roll=0} end;K.getScale=function() return {X=1,Y=1,Z=1} end
+    K.limitScale=function(_,s) return s end
+    local pc={UpdateActorTransformServer=function() end,UpdateSelectedActorsTransforms=function() sent=sent+1 end,
+        EditUI={IsValid=function() return true end,WorldSettingsTab={UpdateTransformTextFields=function() assert(mine.T and sent==1,'after the move');shown=shown+1 end}}}
+    K.moveMany(pc,{{other,{X=5,Y=0,Z=0}}});assert(shown==0,'not selected: the panel shows another one')
+    assert(K.moveMany(pc,{{mine,{X=5,Y=0,Z=0}}})==1 and shown==1,'selected: the numbers are asked again')
+end
+print('PASS the Transform panel shows a moved selection as it is')
 -- An object that is another one now is found by its old names (24.12): undo placed a deleted one again under a new
 -- name - an earlier step of the undo (its place, its move) and what an editor keeps by name follow it.
 do

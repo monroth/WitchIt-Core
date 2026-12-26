@@ -13,6 +13,9 @@
 -- once (a blink, a rewind): it goes to the guests there now, each one whole (a short one passes a long one on its way,
 -- as messages do); it is never kept, never given to a guest who joins later and never replaced by a later one (review
 -- 11-22: one-shot moves sent as state reached joiners again, and each mod guessed an age past which to drop them).
+-- A mod of each player's own (not synced) that both the host and a guest have talks apart from all this, on a vanilla
+-- server too, where the host sends its guests nothing: the guest asks - C.net.ask(topic, value), of a host that plays
+-- with mods - and the host answers that guest alone: C.net.tell(ps, topic, value), an event (Fair teams' history).
 -- A value from the host is for the host's level: it names it, and a guest not yet there (still in the
 -- travel level, live 11-20) keeps it and hands it to the mods only on arriving there - a value given
 -- early was forgotten with the travel level (the guest played the next map as vanilla). One place, for
@@ -48,9 +51,9 @@ return function(R,C)
     end
     local drain
     -- (a world's level name, as the log names it)
-    local function send(pc,down,topic,value,event)
+    local function send(pc,down,topic,value,event,own)
         serial=serial+1
-        if down then value={level=C.level(C.session().world),value=value} end
+        if down then value={level=C.level(C.session().world),value=value,own=own} end
         local body=R.base64.encode(R.json.encode(value,N.LIMIT))
         local count=math.ceil(#body/CHUNK)
         local chunks={}
@@ -146,6 +149,16 @@ return function(R,C)
             send(s.pc,false,topic,value)
         end
     end
+    function N.ask(topic,value)
+        local s=C.session()
+        if s.role~='client' or not s.pc or not C.mods.modded_host() then return false end
+        send(s.pc,false,topic,value)
+        return true
+    end
+    function N.tell(ps,topic,value)
+        local pc=R.valid(ps) and R.valid(ps:GetOwner())
+        if pc then send(pc,true,topic,value,true,true) end
+    end
     -- Core's connection handling: the guest's per-world inventory, and the host's peers.
     function T.request(pc,topic,value) send(pc,false,topic,value) end
     function T.add(pc) peers[pc:GetAddress()]=pc end
@@ -197,7 +210,8 @@ return function(R,C)
         end)
         if not ok then R.log('Core','Ignored malformed mod data: %s',topic);return end
         if not down then requests[topic](pc.PlayerState,value);return end
-        heard=true
+        -- (an answer to one player's own mod says nothing of the session's: the synced mods stay silent on a vanilla server)
+        if not (type(value)=='table' and value.own) then heard=true end
         local level=type(value)=='table' and value.level or nil
         value=type(value)=='table' and value.value or nil
         if event then

@@ -131,6 +131,10 @@ return function(R, C, K, M)
             if valid(sel[1]) then place(sel[1]) end
             for i = 2, #sel do if valid(sel[i]) then place(sel[i]) end end
             game(pc.UpdateSelectedActorsTransforms, pc)
+            -- (the game's Transform panel shows them as they are now: it kept the numbers from before - live VM2 26.12,
+            -- after an undo - and leaving one of its boxes gives the object the number shown)
+            local panel = R.valid(pc.EditUI)
+            if panel then panel.WorldSettingsTab:UpdateTransformTextFields() end
             K.quietSelection(0.3)
         end
         return n
@@ -264,23 +268,16 @@ return function(R, C, K, M)
         for _, a in ipairs(alive) do deleted(a) end
         K.undo.finish()
     end)
-    -- The player's drag with the game's gizmo: where the selection stood when the button went down, and
-    -- what of it moved when the game ends the drag (StopModifyingAndDraggingActor, ProbeEdit live VM2
-    -- 11-20; UpdateSelectedActorsTransforms is called for many other reasons: 48 false steps).
-    local stood
+    -- The player's own move, turn or size of the selection: where it stood before, and what of it moved after (a step
+    -- only of what did).
     local function pose(a) return { K.getLoc(a), K.getRot(a), K.getScale(a) } end
-    -- (only a press that is the game's: one the mods' gizmo took moved the selection with an undo step of its own,
-    -- and a "move" step was recorded over it - live VM2 22.11 a blocker's resize was undone as "move")
-    K.on_game_press(function(pc)
-        if not players() then return end
-        stood = {}
+    local function standing(pc)
+        local stood = {}
         for _, a in ipairs(K.selection(pc)) do local p = K.fullName(a); if p then stood[p] = pose(a) end end
-    end)
+        return stood
+    end
     local function same(x, y) return math.abs(x - y) < 0.01 end
-    R.post(CTRL .. "StopModifyingAndDraggingActor", function(pc)
-        local before = stood
-        stood = nil
-        if not (before and players()) then return end
+    local function moved_from(pc, before, label)
         local moved = {}
         for _, a in ipairs(K.selection(pc)) do
             local p = K.fullName(a)
@@ -290,11 +287,32 @@ return function(R, C, K, M)
                 and same(was[3].X, now[3].X) and same(was[3].Y, now[3].Y) and same(was[3].Z, now[3].Z)) then moved[#moved + 1] = { p, was } end
         end
         if #moved == 0 then return end
-        K.undo.begin("move")
+        K.undo.begin(label)
         record(function(e) for _, m in ipairs(moved) do if not e.moves[m[1]] then e.moves[m[1]] = m[2]; e.order[#e.order + 1] = m[1] end end end)
         K.undo.finish()
+    end
+    -- With the game's gizmo: from the button going down to the game's end of the drag (StopModifyingAndDraggingActor,
+    -- ProbeEdit live VM2 11-20; UpdateSelectedActorsTransforms is called for many other reasons: 48 false steps).
+    -- (only a press that is the game's: one the mods' gizmo took moved the selection with an undo step of its own,
+    -- and a "move" step was recorded over it - live VM2 22.11 a blocker's resize was undone as "move")
+    local stood
+    K.on_game_press(function(pc) if players() then stood = standing(pc) end end)
+    R.post(CTRL .. "StopModifyingAndDraggingActor", function(pc)
+        local before = stood
+        stood = nil
+        if before and players() then moved_from(pc, before, "move") end
     end)
-    R.on('world_end', function() adding, copying, copies, own, stood = nil, nil, nil, 0, nil end)
+    -- With the game's Transform panel: a number, a reset or the lock button - each is an event of the panel, and all
+    -- its events run in this one function of it (TODO 404: a typed size stayed when the step before it was undone).
+    local PANEL = "/Game/Blueprints/Gamemodes/CreativeMode/PlacementAndEditUI/Tabs/WB_WorldSettingsTab.WB_WorldSettingsTab_C:ExecuteUbergraph_WB_WorldSettingsTab"
+    local typed
+    R.pre(PANEL, function(tab) typed = players() and standing(tab.OwningCreativePlayerController) or nil end)
+    R.post(PANEL, function(tab)
+        local before = typed
+        typed = nil
+        if before then moved_from(tab.OwningCreativePlayerController, before, "transform") end
+    end)
+    R.on('world_end', function() adding, copying, copies, own, stood, typed = nil, nil, nil, 0, nil, nil end)
 
     -- An object is another one now - undo placed a deleted one again (the game names what it places), Replace put a
     -- new one in its place: editors that keep objects by name hear fn(old, new) and follow it (Creative Tools' groups:

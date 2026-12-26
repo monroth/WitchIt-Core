@@ -62,7 +62,8 @@ local R={owner=function() return 'ExampleMod' end,valid=function(v)return v end,
 local V=dofile('candidate/runtime-source/WitchItRuntime/Scripts/values.lua');R.values,R.text=V.values,V.text
 local states={}
 local off={}
-local C={state=function(owner,what,text) states[what]=text end,session=function()return session end,session_of=function(owner) return off[owner] and {mode='vanilla'} or session end,on_session=function() end,net={publish=function() end,watch=function() end},mods={host_mode=function() end}}
+local sent,watched={},{}
+local C={state=function(owner,what,text) states[what]=text end,session=function()return session end,session_of=function(owner) return off[owner] and {mode='vanilla'} or session end,on_session=function() end,net={publish=function(topic,value) sent[#sent+1]={topic=topic,value=value} end,watch=function(topic,fn) watched[topic]=fn end},guest=function(s) return s.role=='client' end,mods={host_mode=function() end}}
 dofile('candidate/runtime-source/Core/game.lua')(R,C)   -- (the subsystem paths)
 C.subsystem=function(name) return ({skills=skills,powerups=powerups})[name] end
 local A=dofile('candidate/runtime-source/Core/abilities.lua')(R,C)
@@ -90,7 +91,7 @@ session={role='client',gs=menu};A.apply()
 session={role='host',gs=gs,gm=gm,mode='B_ObjectiveGameMode_C',is_vanilla_session=true};gs.updated=0;A.apply();assert(gs.updated==0,'A vanilla session keeps the game\'s own lists: no player without mods gets a mod\'s class')
 
 -- Types: handed out in the order abilities register, each its own (live 11-22 Sensor and Rewind once came to one
--- type), within what a guest's game receives whole (E_SkillRuleType goes in 5 bits, 0-31, the game's own 0-16). A
+-- type), past the game's own 0-16. A
 -- type is no ability's identity (kept rules name it by class path), so nothing else asks: an unregistered path has none.
 local NT=A.type_of('Nitro')
 assert(NT==17,'The first skill registered: the first free type')
@@ -136,11 +137,61 @@ powerups.PowerupParameters.rows={[6]=powerups.PowerupParameters.rows[6]}
 for _,fn in ipairs(posts[C.subsystem_paths.powerups..':InitializeDefaultPowerups']) do fn() end
 assert(powerups.PowerupParameters.rows[TT].IsEnabled==false,'The game makes its table again (a rules change): the row is back, still off')
 assert(not pcall(A.enable,'Nitro',true),'Only a power-up is enabled so')
--- Room: as many mods' skills as free types (15), told plainly at the one too many.
-for i=1,11 do A.register({class='/Game/Many/Skill'..i,team='hunter'}) end
-assert(A.type_of('/Game/Many/Skill11')==31,'The last free type')
-local ok,why=pcall(A.register,{class='/Game/Many/Skill12',team='hunter'})
+-- Room: as many mods' skills as the type (a byte) has free numbers, told plainly at the one too many.
+for i=1,234 do A.register({class='/Game/Many/Skill'..i,team='hunter'}) end
+assert(A.type_of('/Game/Many/Skill234')==254,'The last free type')
+local ok,why=pcall(A.register,{class='/Game/Many/Skill235',team='hunter'})
 assert(not ok and tostring(why):find('no free skill type left'),'One too many: told which, at its registration')
+
+-- The mods' skill rules between players (live 11-22: the game sends a rule's type cut to 5 bits, and every guest of a host
+-- with rules for these abilities crashed): they leave the game's list on the host before it is sent and go by Core.
+local ONREP='/Game/Blueprints/Core/B_GameState.B_GameState_C:OnRep_SkillRules'
+local TYPE,PARAMS='SkillType_2_5808B66B468AC4EC8E4F7096273ED505','SkillParameters_6_41DDEB6C424E37EF4C61239795AF12B0'
+local function name(s) return {ToString=function() return s end} end
+local function rule(kind,...) local p={} for i,n in ipairs({...}) do p[i]={Name=name(n)} end return {[TYPE]=kind,[PARAMS]=array(p)} end
+local RULES='/Game/Blueprints/Match/GameRules/B_GameRules.B_GameRules_C'
+objects[RULES]=object(RULES)
+objects['/Script/Engine.Default__GameplayStatics']=game.stub('/Script/Engine.GameplayStatics',{SpawnObject=function(_,class,outer)
+ assert(class==objects[RULES] and outer==gs)
+ return game.stub(RULES,{SkillRules=array{},AddSkillRule=function(self,r) self.SkillRules[#self.SkillRules+1]=r end})
+end})
+local authority=true
+function gs:HasAuthority() return authority end
+local function applied() for _,fn in ipairs(posts[ONREP]) do fn(gs) end end
+session={role='host',gs=gs,gm=gm}
+gs.SkillRules=array{rule(2,'Damage')}
+applied()
+assert(#gs.SkillRules==1 and #sent==0,'Only the game\'s own rules: its list stays as it is, nothing is sent')
+local mine=skills.Skills.rows[NT]
+mine.Cooldown,mine.IsListed=3,false
+gs.SkillRules=array{rule(2,'Damage'),rule(NT,'Cooldown','IsListed','Gone'),rule(200,'Cooldown'),rule(13,'Spread')}
+applied()
+assert(#gs.SkillRules==2 and gs.SkillRules[1][TYPE]==2 and gs.SkillRules[2][TYPE]==13,'Every type the game does not have leaves its list (also one of no ability here)')
+assert(#sent==1 and sent[1].topic=='core.skill_rules' and sent[1].value.Nitro.Cooldown==3 and sent[1].value.Nitro.IsListed==false and sent[1].value.Nitro.Gone==nil,
+ 'They go by Core, by class path, as they are in force')
+assert(A.rules().Nitro.Cooldown==3,'Asked of Core on the host')
+gs.SkillRules=array{};applied()
+assert(#sent==2 and next(sent[2].value)==nil and next(A.rules())==nil,'Reset: the guests are told')
+applied();assert(#sent==2,'Nothing of ours before and now: nothing is sent')
+-- On a guest: its rows start from the host's, and its game applies its rules again.
+authority=false
+session={role='client',gs=gs}
+local again=0
+function gs:OnRep_SkillRules()
+ again=again+1
+ skills.Skills.rows={[2]=skills.Skills.rows[2],[11]=skills.Skills.rows[11]}
+ for _,fn in ipairs(posts[C.subsystem_paths.skills..':InitializeDefaultSkills']) do fn() end
+ applied()
+end
+watched['core.skill_rules']({Nitro={Cooldown=9,IsListed=false}})
+assert(again==1 and skills.Skills.rows[NT].Cooldown==9 and skills.Skills.rows[NT].IsListed==false,'A guest\'s row is the host\'s')
+assert(#sent==2,'A guest sends nothing')
+events.world_end()
+gs:OnRep_SkillRules()
+assert(skills.Skills.rows[NT].Cooldown==5,'After the session: the defaults again')
+session={role='host',gs=gs,gm=gm}
+watched['core.skill_rules']({Nitro={Cooldown=9}})
+assert(again==2,'The host hears its own: they are in force there already')
 
 -- Whether a skill can activate: every mod's gate; any "no" wins, no "yes" of a mod exists to undo it (review A9).
 local CAN='/Game/Blueprints/Skills/'
@@ -188,4 +239,30 @@ assert(ask('Witch/B_BaseWitchSkill.B_BaseWitchSkill_C',icon)==false,'A gate\'s n
 icon.silenced=false
 A.shown(icon,nil)
 assert(ask('B_BaseSkill.B_BaseSkill_C',icon)==nil,'Forgotten: the game\'s own answer')
-print('PASS Core abilities: game lists kept, asks added once, late classes, registered names, withdraw, own rows of skills and power-ups, own listing and mana cost, enabled power-ups')
+-- The window to choose a skill (TODO 406): the game's two rows as the game has them; more rows scroll in a higher window,
+-- its Back button keeping its place under them.
+local LIST='/Game/UserInterface/Skills/WB_SkillListPopup.WB_SkillListPopup_C'
+local BAR={NormalThumbImage={ResourceObject='purple'}}
+FindAllOf=function(name) assert(name=='ScrollBox');return {game.stub('/Script/UMG.ScrollBox',{WidgetBarStyle={NormalThumbImage={}}}),game.stub('/Script/UMG.ScrollBox',{WidgetBarStyle=BAR})} end
+local function opened(count)
+ local function sized(class,size) return game.stub(class,{SetSize=function(self,v) self.size=v end,size=size}) end
+ local window=sized('/Script/UMG.CanvasPanelSlot',{X=750,Y=600});function window:GetSize() return self.size end
+ local overlay=game.stub('/Script/UMG.Overlay',{Slot=window})
+ local border=game.stub('/Script/UMG.Border',{GetParent=function() return overlay end})
+ local list=game.stub('/Script/UMG.ScrollBox',{Slot=sized('/Script/UMG.VerticalBoxSlot'),SetScrollWhenFocusChanges=function(self,v) self.follows=v end})
+ local buttons=game.stub('/Script/UMG.HorizontalBox',{Slot=sized('/Script/UMG.VerticalBoxSlot')})
+ local children={game.stub('/Script/UMG.TextBlock',{}),list,buttons}
+ local column=game.stub('/Script/UMG.VerticalBox',{GetParent=function() return border end,GetChildrenCount=function() return #children end,GetChildAt=function(_,i) return children[i+1] end})
+ function list:GetParent() return column end
+ local popup=game.stub(LIST,{SkillListWrap=game.stub('/Script/UMG.WrapBox',{GetChildrenCount=function() return count end,GetParent=function() return list end})})
+ for _,fn in ipairs(posts[LIST..':RefreshSkillList']) do fn(popup) end
+ return window.size,list,buttons
+end
+local size,list,buttons=opened(8)
+assert(size.Y==600 and not list.Slot.size and not buttons.Slot.size and not list.WidgetBarStyle,'Two rows: the game\'s own window')
+size,list,buttons=opened(9)
+assert(size.X==750 and size.Y==704,'Three rows: the window is as high as they need')
+assert(list.Slot.size.SizeRule==1 and buttons.Slot.size.SizeRule==0,'The list has what the window leaves it, the Back button its own height')
+size,list=opened(13)
+assert(size.Y==740 and list.follows==2 and list.WidgetBarStyle==BAR,'Four rows: three and the top of the fourth, the rest scrolls, by the game\'s own bar and a gamepad\'s focus')
+print('PASS Core abilities: mods\' rules kept out of the game\'s list, game lists kept, asks added once, late classes, registered names, withdraw, own rows of skills and power-ups, own listing and mana cost, enabled power-ups')

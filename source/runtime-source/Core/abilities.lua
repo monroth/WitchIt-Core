@@ -29,6 +29,8 @@
 --                                    so a copy of those in its own row would change nothing.
 --   C.abilities.on_register(fn(spec, type))  each registered skill (also those registered before)
 --   C.abilities.params(type)        the game's rules of a skill type now (its row of the game's table)
+--   C.abilities.rules()             the registered skills' rules in force that the host set: {[class path] = {[row name] =
+--                                    value}} (a match's list of the game does not hold them: below)
 --   C.abilities.gate(fn)            fn(skill) -> false: that skill cannot activate now; nil: no say. Asked
 --                                    wherever the game asks a skill whether it can activate (its use, its
 --                                    slot's grey): any mod's false wins, no other answer undoes it.
@@ -43,15 +45,17 @@ return function(R, C)
     local A = {}
     local LISTS = {AllowedHunterSkills = 'gs', AllowedWitchSkills = 'gs', AllowedHunterPickups = 'gm', AllowedWitchPickups = 'gm'}
     -- Skills and power-ups: where the game keeps their rules (a table remade on each rules change) and lists.
-    -- types: the free numbers of the game's type that a guest's game receives as they are. The game sends a rule's
+    -- types: the free numbers of the game's type (a byte). The game sends its lists of rules to the guests with a rule's
     -- type in as few bits as its enum needs (E_SkillRuleType: 0-15 and E_MAX 16 - 5 bits, 0-31; E_PowerupRuleType:
     -- 0-8 and E_MAX 9 - 4 bits, 0-15). A larger number reaches a guest cut down to another type, which its game
-    -- does not have: live 11-22 every guest of a host with rules for these abilities crashed on joining.
+    -- does not have: live 11-22 every guest of a host with rules for these abilities crashed on joining. So the skills'
+    -- rules leave the game's list before it is sent and go by Core (below), and their types have the whole byte; the
+    -- power-ups' (no rules page of the game sets one) keep to the 4 bits.
     -- own: the rows of its base its own type drives (a skill's cooldown is read by its type - GetSkillCooldown of
     -- its SkillOverrideType -, listed and mana cost are set from its own row below; the rest by the parent's name).
     local KINDS = {
         skill = {subsystem = C.subsystem_paths.skills, map = 'Skills', remake = 'InitializeDefaultSkills', base = 2,
-            list = {hunter = 'AllowedHunterSkills', witch = 'AllowedWitchSkills'}, types = {17, 31},
+            list = {hunter = 'AllowedHunterSkills', witch = 'AllowedWitchSkills'}, types = {17, 254},
             own = {hunter = {'islisted', 'cooldown'}, witch = {'islisted', 'cooldown', 'activationmanacost'}}},
         powerup = {subsystem = C.subsystem_paths.powerups, map = 'PowerupParameters', remake = 'InitializeDefaultPowerups', base = 6,
             list = {hunter = 'AllowedHunterPickups', witch = 'AllowedWitchPickups'}, types = {10, 15}},
@@ -60,6 +64,8 @@ return function(R, C)
     local asked = {}       -- owner -> lists
     local abilities = {}   -- class path -> spec
     local registered = {}  -- fn(spec, type), for each ability registered
+    local changed = {}     -- the host's: the registered skills' rules in force that it set (A.rules)
+    local given = nil      -- a guest's: those its host sent (its rows start from them)
     local native = nil     -- the game's own lists of this match: {state = address, lists = {key = {objects}}}
 
     -- (the class that has the lists: a guest's game, still on its menu's game state while it joins, has none of them -
@@ -232,6 +238,7 @@ return function(R, C)
             params.SkillClass = class
             params.IsListed = true
             if spec.description then params.ToolTip = FText(spec.description) end
+            for name, value in pairs(given and given[spec.class] or {}) do params[name] = value end
         end
         subsystem[k.map]:Add(types[spec.class], params)
     end
@@ -250,6 +257,49 @@ return function(R, C)
         end
     end
     for _, k in pairs(KINDS) do R.post(k.subsystem .. ':' .. k.remake, function() rows(k) end) end
+    -- The rules of the registered skills from the host to its guests. The game keeps a match's changed skill rules in the
+    -- game state's SkillRules, applies that list and sends it - with a mod's type cut down (above). So once the host's own
+    -- game has applied it (its OnRep_SkillRules, before anything is sent), the rules of types the game does not have
+    -- leave the list, and those of the abilities here go by Core, named by their class path: a guest's rows start
+    -- from them, and its game applies its rules again.
+    local STATE, RULES = OWNERS.gs, '/Game/Blueprints/Match/GameRules/B_GameRules.B_GameRules_C'
+    local TYPE, PARAMS, LAST = 'SkillType_2_5808B66B468AC4EC8E4F7096273ED505', 'SkillParameters_6_41DDEB6C424E37EF4C61239795AF12B0', 15
+    function A.rules() return given or changed end
+    R.post(STATE .. ':OnRep_SkillRules', function(gs)
+        if not gs:HasAuthority() then return end
+        local paths, own, others, now = {}, {}, 0, {}
+        for path, spec in pairs(abilities) do if kind_of(spec) == KINDS.skill then paths[types[path]] = path end end
+        for _, rule in ipairs(R.values(gs.SkillRules)) do
+            local kind = rule[TYPE]
+            local path = paths[kind]
+            if kind <= LAST then own[#own + 1] = rule else others = others + 1 end
+            local params = path and A.params(kind)
+            if params then
+                now[path] = {}
+                for _, param in ipairs(R.values(rule[PARAMS])) do
+                    local name = R.text(param.Name)
+                    local value = params[name]
+                    if type(value) == 'number' or type(value) == 'boolean' then now[path][name] = value end
+                end
+            end
+        end
+        if others > 0 then
+            local list = StaticFindObject('/Script/Engine.Default__GameplayStatics'):SpawnObject(StaticFindObject(RULES), gs)
+            for _, rule in ipairs(own) do list:AddSkillRule(rule) end
+            gs.SkillRules = list.SkillRules
+        end
+        if next(now) == nil and next(changed) == nil then return end
+        changed = now
+        C.net.publish('core.skill_rules', now)
+    end)
+    C.net.watch('core.skill_rules', function(value)
+        local s = C.session()
+        if not C.guest(s) or type(value) ~= 'table' then return end
+        given = value
+        C.state('Core', 'Mods\' skill rules', 'the host\'s are in force')
+        s.gs:OnRep_SkillRules()
+    end)
+
     -- Whether an ability's rules differ from its defaults (the rules pages light its tile so). The game compares a row
     -- with its parameters class's defaults as whole objects: a registered ability's row never equalled them (live VM2
     -- 24.11: every field of the Mana Shield's row equal to its defaults but its own class, name and tooltip, and the
@@ -365,6 +415,28 @@ return function(R, C)
         end)
     end
 
+    -- The game's window to choose a skill has room for its own two rows of tiles and its Back button: its list is let
+    -- grow to all its rows, so a third row pushed the button out and a fourth lay over the window's edge (live VM2
+    -- 24.12, a witch with 13 tiles). With more rows than its own the window is higher, up to three rows and the top of
+    -- the fourth, and the list keeps to what the window leaves it: the rest scrolls - the wheel, its bar (as the game's
+    -- other lists have it), a gamepad's focus.
+    local COLUMNS, OWN_ROWS = 4, 2
+    R.post('/Game/UserInterface/Skills/WB_SkillListPopup.WB_SkillListPopup_C:RefreshSkillList', function(popup)
+        local tiles = popup.SkillListWrap
+        local rows = math.ceil(tiles:GetChildrenCount() / COLUMNS)
+        if rows <= OWN_ROWS then return end
+        local list = tiles:GetParent()
+        local column = list:GetParent()   -- (the title, the list, the buttons)
+        list.Slot:SetSize({Value = 1, SizeRule = 1})
+        column:GetChildAt(column:GetChildrenCount() - 1).Slot:SetSize({Value = 1, SizeRule = 0})
+        local window = column:GetParent():GetParent().Slot
+        window:SetSize({X = window:GetSize().X, Y = rows == 3 and 704 or 740})
+        list:SetScrollWhenFocusChanges(2)
+        for _, box in ipairs(FindAllOf('ScrollBox') or {}) do
+            if R.valid(box.WidgetBarStyle.NormalThumbImage.ResourceObject) then list.WidgetBarStyle = box.WidgetBarStyle; break end
+        end
+    end)
+
     -- Whether a skill can activate: the game's answer (its CanActivate, each override the game has), then the mods'
     -- gates - one answer, where any "no" wins (PLAN rule 3: one owner of a shared game place; user 11-22, review A9:
     -- one mod's "yes" undid another's "no"). A skill object a mod shows in a slot (A.shown) is ready by the mod's word.
@@ -408,7 +480,7 @@ return function(R, C)
     -- The game sets its lists for each match: they are set again at its start and each round's.
     R.on('match_start', function() A.apply() end)
     R.on('round_start', function() A.apply() end)
-    R.on('world_end', function() native, shown = nil, {} end)
+    R.on('world_end', function() native, shown, changed, given = nil, {}, {}, nil end)
     -- (each change of session: the choice is corrected in a session and put back outside one)
     C.on_session(function() if next(abilities) ~= nil or next(taken) ~= nil then A.apply() end end)
     return A

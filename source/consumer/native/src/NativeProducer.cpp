@@ -26,6 +26,7 @@
 #include "NativeClipboard.hpp"
 #include "NativeModPaks.hpp"
 #include "NativeSteamExit.hpp"
+#include "NativePeers.hpp"
 #include "ScopedGameplay.hpp"
 #include "NativeBoundarySinks.hpp"
 #include "MapRecordRows.hpp"
@@ -366,6 +367,31 @@ public:
                 if(*operation=="mkdir"){fs::create_directories(folder,ec);s.boolean(fs::is_directory(folder,ec));return 1;}
                 throw std::runtime_error("Native.files: unknown operation");
             }catch(const std::exception& e){caller.throw_error(e.what());return 0;}
+        });
+        // Words between players' games over Steam: 'send', Steam id, text -> Steam's result; 'receive' -> who, text (nil:
+        // none waits); 'ready' -> whether Steam can reach players by now, its words; 'accept', Steam id -> whether there is
+        // a connection; 'way', Steam id -> how it stands with it; 'friend', Steam id -> whether a Steam friend. nil and a
+        // text: why it cannot be done.
+        lua.register_function("WitchItNativePeers",[](const Lua&){
+            witchit::uikit::HostStack s(witchit::uikit::resolve_host_values(UE4SS_LUA_HOST_CAP_SCALARS_V1),UE4SS_LUA_HOST_CAP_SCALARS_V1);
+            try {
+                const auto operation=s.get_string(1,16);
+                if(!operation)throw std::runtime_error("Native.peers: operation required");
+                if(*operation=="receive"){
+                    const auto [who,text]=witchit::peers::receive();
+                    if(who.empty()){s.nil();return 1;}
+                    s.string(who);s.string(text);return 2;
+                }
+                if(*operation=="ready"){const auto [now,why]=witchit::peers::ready();s.boolean(now);s.string(why);return 2;}
+                const auto who=s.get_string(2,32);
+                if(!who)throw std::runtime_error("Native.peers: a Steam id required");
+                if(*operation=="accept"){s.boolean(witchit::peers::accept(*who));return 1;}
+                if(*operation=="way"){s.string(witchit::peers::way(*who));return 1;}
+                if(*operation=="friend"){s.boolean(witchit::peers::is_friend(*who));return 1;}
+                const auto text=s.get_string(3,witchit::peers::MOST);
+                if(*operation!="send"||!text)throw std::runtime_error("Native.peers: unknown operation");
+                s.integer(witchit::peers::send(*who,*text));return 1;
+            }catch(const std::exception& e){s.nil();s.string(e.what());return 2;}
         });
         // Metadata only: execution and marshaling remain in the existing SDK.
         lua.register_function("WitchItNativeFunctionSchema",[](const Lua& caller){

@@ -12,7 +12,7 @@ return function(S)
     -- on PC refuses to join such a server, also through a friend; a modded player's join takes the
     -- marks off first (below).
     local MARK='+WitchItPlus'
-    local PREFIX='[M] '   -- (the server's name: a host with mods)
+    local PREFIX=P.PREFIX
     local EXCLUSIVE=P.EXCLUSIVE
     local versionOf=StaticFindObject('/Script/PropWitchHuntModule.Default__ProjectVersionBlueprint')
     local function game_version() return R.text(versionOf:GetProjectVersion()) end

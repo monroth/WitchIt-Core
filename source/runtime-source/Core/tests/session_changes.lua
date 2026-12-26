@@ -54,6 +54,7 @@ assert(told==1,'a listener hears the session once as it registers')
 world=game.stub(WORLD,object{server=true,gm=game.stub(GAMEMODE,object()),GetFullName=function() return 'World /Game/Maps/Test.Test' end})
 emit('world_begin',world)
 assert(told==2 and last.role=='host' and C.owns() and last.pc==nil,'the host from the world\'s first moment')
+assert(last.is_vanilla_session,'a server that no mod said more of is a vanilla one')
 -- The game's own moments that change nothing: nobody is told again (they were: every mod redid its work, and the rules
 -- went to every guest 6-7 times a map).
 local UI='/Game/Blueprints/UserInterface/B_IngameUIManager.B_IngameUIManager_C:'
@@ -83,6 +84,7 @@ assert(told==7 and last.is_playtest and playtests==1,'Playtest begins: told once
 -- The world ends: told once, offline.
 world,player=nil,nil;emit('world_end')
 assert(told==8 and last.role=='offline' and last.world==nil,'the world ended')
+assert(not last.is_vanilla_session,'no server is no vanilla server: the menu shows the mods\' rules (TODO 414)')
 emit('world_end');assert(told==8)
 -- A guest's world: a client from its first moment.
 world=game.stub(WORLD,object{GetFullName=function() return 'World /Game/Maps/Test.Test' end});emit('world_begin',world)

@@ -207,6 +207,16 @@ assert(travelled==10,'Seamless travel cancels world work and retains explicit su
 local next_world=game.stub(WORLD,object())
 callbacks.InitGameStatePost(param(game.stub('/Game/Blueprints/Core/B_GameState.B_GameState_C',object({GetWorld=function() return next_world end}))))
 R.find_all(widget_class)
+-- The world a guest travels through goes without an EndPlay (live 12-26): nothing is asked of it, and a mod's picture
+-- loads all the same.
+next_world.IsValid=function(self) return not self.expired end
+next_world.expired=true
+assert(#R.find_all(widget_class)==0)
+local asked
+objects['/Script/Engine.Default__KismetRenderingLibrary']=game.stub('/Script/Engine.KismetRenderingLibrary',object({ImportFileAsTexture2D=function(self,context,file)
+ assert(context~=next_world and context:IsValid());asked=file;return object() end}))
+assert(R.picture('icon.png') and asked=='icon.png')
+next_world.expired=nil
 callbacks.LoadMapPre()
 assert(ended==2,'LoadMap travel still releases the new world')
 callbacks.LoadMapPost(nil,param(next_world))

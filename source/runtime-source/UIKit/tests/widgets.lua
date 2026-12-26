@@ -154,6 +154,10 @@ slider_record.commit('100');assert(slider.InputField.text=='100' and changes[#ch
 slider_record.commit('255');assert(slider.InputField.text=='255' and changes[#changes]==255)
 slider_record.commit('256');assert(slider.InputField.text=='255')
 slider_record.reset();assert(slider.InputField.text=='3')
+-- (the game's own check - is it the default? - reads the real value, past the slider's end too: TODO 414)
+local below=U.slider(parent,{label='Extra',min=0,max=10,input_min=-4,kind='int',value=0,default=0,on_change=function(v) changes[#changes+1]=v end})
+I.actions[below.id].commit('-4');assert(below.InputField.text=='-4' and below.RealValue==-4 and changes[#changes]==-4)
+I.actions[below.id].commit('-5');assert(below.InputField.text=='-4')
 local edits=#changes
 local combo,set_combo=U.combo(parent,{label='Choice',options={{label='One',value='one'},{label='Two',value='two'}},value='one',on_change=function(v) changes[#changes+1]=v end})
 set_combo('two'); assert(#changes==edits)

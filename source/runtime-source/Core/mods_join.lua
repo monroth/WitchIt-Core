@@ -22,6 +22,10 @@ return function(S)
     S.official=false
     function M.official_session() return S.official end
     S.remote=nil
+    -- Whether the host of the server joined plays with mods, needed by its guests or not: its server's name says so
+    -- (mods_advert.lua), a vanilla server's too.
+    local modded=false
+    function M.modded_host() return modded end
     -- Whether this session is vanilla: what the host advertises (hosting: its own identity).
     -- Whether the host of this session has mod id - a synced one (a mod that is not synced is each player's own:
     -- the host never tells of it). Read by Core's session views (C.session_of).
@@ -124,7 +128,7 @@ return function(S)
         return ids
     end
     R.pre(SESSION..'OnlineSessionSubsystemCreateSession:CreateSession',function(_,subsystem,pc,name,settings)
-        S.hosting,S.remote,S.official=true,nil,false
+        S.hosting,S.remote,S.official,modded=true,nil,false,false
         -- Both hosting dialogs put the options being hosted in UsedMatchOptions before HostGame.
         local options=S.gp:GetGameInstance(subsystem).UsedMatchOptions
         -- (what is hosted, in the log: user 11-21 a guest found the server in no list)
@@ -154,7 +158,8 @@ return function(S)
         R.log('Core','Joining a server: %s',table.concat(told,', '))
         local function flag(name) return entries:Contains(FName(name)) and entries:Find(FName(name)):get().Data.AsBool==true end
         S.official=flag('IsDedicated') and not flag('IsCustom')
-        R.log('Core','Server joined: %s',S.official and 'official' or 'a player\'s')
+        modded=entries:Contains(FName('SessionName')) and R.text(entries:Find(FName('SessionName')):get().Data.AsString):sub(1,#P.PREFIX)==P.PREFIX
+        R.log('Core','Server joined: %s%s',S.official and 'official' or 'a player\'s',modded and ', the host plays with mods' or '')
         S.remote=nil;notice(nil)
         if entries:Contains(FName('WitchItModpack')) then
             S.remote=parse_advert(R.text(entries:Find(FName('WitchItModpack')):get().Data.AsString))
@@ -164,7 +169,7 @@ return function(S)
         changed()
     end)
     R.post('/Game/UserInterface/WB_MainMenu.WB_MainMenu_C:Construct',function()
-        S.hosting,S.remote,S.official=false,nil,false;notice(nil)
+        S.hosting,S.remote,S.official,modded=false,nil,false,false;notice(nil)
         clear_peers()
         changed()
     end)

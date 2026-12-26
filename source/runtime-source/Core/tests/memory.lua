@@ -212,6 +212,38 @@ M.switch(mw,function() config.VanillaServer=false end)
 assert(mo.HideTime==99 and rules.value.b==2,'Off a vanilla server: the mod mode\'s own come back')
 M.switch(mw,function() config.VanillaServer=true end)
 assert(mo.HideTime==44 and rules.value.c==3 and config.VanillaServer==true,'... and the vanilla one keeps its own, the box with it')
+-- A record of the vanilla mode that says "off" (kept while the mod with the other mode was not there): the box ticked
+-- stays ticked - the mode chosen is the one that opens - and the record is right again (live VM2 26.12: it unticked itself).
+do
+    local plain
+    for k in pairs(config.remembered.modes) do if k:find('Objective',1,true) and not k:find('+',1,true) then plain=k end end
+    M.switch(mw,function() config.VanillaServer=false end)
+    config.remembered.modes[plain].vanilla=false
+    M.switch(mw,function() config.VanillaServer=true end)
+    assert(config.VanillaServer==true and mo.HideTime==44 and rules.value.c==3,'the box stays as the player put it')
+    M.switch(mw,function() config.VanillaServer=false end)
+    assert(config.remembered.modes[plain].vanilla==true and mo.HideTime==99,'... and is kept so')
+    M.switch(mw,function() config.VanillaServer=true end)
+end
+-- The game's own check of the mode's official map (TODO 418, live VM2 26.12: a plain Fill a Pot kept a level without a
+-- pot; the game put another map in and drew it, and the memory put the kept one back under its picture).
+do
+    local FORCE='WB_Custommatch_C:ForceObjectiveMap'
+    local plain,record
+    for k,v in pairs(config.remembered.modes) do if k:find('Objective',1,true) and not k:find('+',1,true) then plain,record=k,v end end
+    record.parts.map={map='/Game/Maps/Town'}
+    local MAP=K.MAP.file
+    local function box(on) M.switch(mw,function() config.VanillaServer=on end) end
+    local function check(to) hooks[FORCE](mw);if to then mo.MapData={[MAP]=name(to)} end;hooks['post '..FORCE](mw) end
+    box(false);mo.MapData={[MAP]=name('/Game/Maps/Default')}
+    config.remembered.modes[plain].parts.map={map='/Game/Maps/Town'}
+    box(true);check()
+    assert(R.text(mo.MapData[MAP])=='/Game/Maps/Town','a map the mode has comes back')
+    check('/Game/Maps/Default');hooks['post '..DEFAULTS](mw)
+    assert(R.text(mo.MapData[MAP])=='/Game/Maps/Default','one it does not have: the game\'s choice stays, as the screen shows it')
+    hooks[DEFAULTS](mw)
+    assert(config.remembered.modes[plain].parts.map.map=='/Game/Maps/Default','... and is kept')
+end
 -- Handling a choice, the game first shows the chosen mode's controls and hides the others, then writes its defaults
 -- (live VM2 23.11: Hide and Seek's Hide Time 1:30 came back 25 after Imposturous, whose screen has no Hide Time):
 -- what the old mode showed is kept as it is chosen away from.

@@ -119,10 +119,20 @@ return function(R,C)
         end
         return record
     end
+    -- A record's Vanilla server box. In Custom Match the box can choose the mode (Fill a Pot+ is Fill a Pot with it off),
+    -- and a record may say the other mode's: kept while the mod of that mode was not there (live VM2 26.12: the box
+    -- unticked itself). The mode the record is of goes first.
+    local function put_vanilla(which,options,value,key)
+        C.mods.set_vanilla(which,value)
+        if not key or M.mode_key(options)==key then return end
+        C.mods.set_vanilla(which,not value)
+        if M.mode_key(options)~=key then C.mods.set_vanilla(which,value) end   -- (its mod is gone: neither gives it)
+    end
     -- record nil: a mode never kept (its controls as the game sets them, the mods' parts their defaults).
-    local function bring(which,gi,options,record)
+    -- key: the mode the record is of (Creative has none).
+    local function bring(which,gi,options,record,key)
         record=record or {fields={},parts={}}
-        if record.vanilla~=nil then C.mods.set_vanilla(which,record.vanilla) end
+        if record.vanilla~=nil then put_vanilla(which,options,record.vanilla,key) end
         for _,name in pairs(CONTROLS[which]) do
             if record.fields[name]~=nil then options[name]=record.fields[name] end
         end
@@ -157,7 +167,7 @@ return function(R,C)
         local options=target(which,gi)
         local mode=which=='match' and R.asset(record.mode)
         if mode then options:SetGameMode(mode) else R.log('Core','Remembered mode %s not loaded - the game\'s own mode',tostring(record.mode)) end
-        bring(which,gi,options,record)
+        bring(which,gi,options,record,which=='match' and store.last or nil)
         -- (user 11-20: the screen opened with the game's defaults; the log tells what was brought)
         R.log('Core','Remembered %s (%s): hide %s, search %s, rules editing %s, idle kick %s',which,tostring(store.last),
             tostring(options.HideTime),tostring(options.SeekTime),tostring(options.IsLiveGameRuleEditingAllowed),tostring(options.EnableIdleKick))
@@ -244,7 +254,7 @@ return function(R,C)
         local new=not (back and current.key==key)   -- (another mode on screen, its record its own or the shared one)
         current={key=key,mode=path(options),screen=w:GetAddress()}
         if not back then return end   -- (a screen being built: restore() brought the mode last hosted)
-        bring('match',GP:GetGameInstance(w),options,kept().modes[key])
+        bring('match',GP:GetGameInstance(w),options,kept().modes[key],key)
         put_password(w,kept().modes[key])
         if new then
             bringing=kept().modes[key];R.next_frame(function() bringing=nil end)

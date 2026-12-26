@@ -97,6 +97,7 @@ return function(json,manifests)
     -- A modded server says it is PS5 only and Xbox only at once (mods.lua: the vanilla game on PC
     -- does not join it). A really console-only server is one that says so without the modpack advert.
     P.EXCLUSIVE={'PS5Exclusive','XBLExclusive'}
+    P.PREFIX='[M] '   -- (the server's name: a host with mods)
     function P.console_only(data)
         local entries=data.ExtraSettings
         if entries:Contains(FName('WitchItModpack')) then return false end

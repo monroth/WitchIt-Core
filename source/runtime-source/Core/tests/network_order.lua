@@ -105,6 +105,30 @@ vr.hooks[prefix..'ClientSetRevisionNumber'](clientpc,'WIR4:1:1:1:hello:'..vr.bas
 vn.request('offer',{x=1});assert(asked>0,'after the host spoke')
 vr.events.world_end();asked=0;vn.request('offer',{x=1});assert(asked==0,'a new world: not before the host speaks again')
 clientpc.ExecuteConsoleCommandFromClient=send
+-- A mod of each player's own talks with the host's same mod on a vanilla server too, where the host plays with mods; the
+-- synced mods stay silent there all the same.
+do
+    local plays=false
+    vc.mods={modded_host=function() return plays end}
+    local asker
+    hr.valid=function(v) return v end
+    hostpc.PlayerState.GetOwner=function() return hostpc end
+    hn.on_request('own.hello',function(ps,value) asker=ps;hn.tell(ps,'own.answer',{n=value.n+1,long=string.rep('x',20000)}) end)
+    local answer
+    vn.on_event('own.answer',function(value) answer=value end)
+    local deliver_down,deliver_up=hostpc.ClientSetRevisionNumber,clientpc.ExecuteConsoleCommandFromClient
+    function hostpc:ClientSetRevisionNumber(text) vr.hooks[prefix..'ClientSetRevisionNumber'](clientpc,text) end
+    local up=0
+    function clientpc:ExecuteConsoleCommandFromClient(text) up=up+1;hr.hooks[prefix..'ExecuteConsoleCommandFromClient'](hostpc,text) end
+    hc.session=function() return {role='host',gs={}} end;vc.session=function() return {role='client',pc=clientpc,is_vanilla_session=true,gs={}} end
+    assert(vn.ask('own.hello',{n=1})==false and up==0,'a host without mods gets nothing')
+    plays=true;hr.timers={}
+    assert(vn.ask('own.hello',{n=1}) and asker==hostpc.PlayerState)
+    while #hr.timers>0 do local t=table.remove(hr.timers,1);if not t.cancelled then t.fn() end end
+    assert(answer and answer.n==2 and #answer.long==20000,'that guest alone is answered')
+    up=0;vn.request('offer',{x=1});assert(up==0,'the synced mods stay silent')
+    hostpc.ClientSetRevisionNumber,clientpc.ExecuteConsoleCommandFromClient=deliver_down,deliver_up
+end
 -- (live 11-20) A value the host sends for its level waits on a guest still in the travel level, and is handed
 -- over on arriving there: the travel level's end no longer takes it away.
 local function world(name) return game.stub(WORLD,{GetFullName=function() return 'World /Game/Maps/'..name..'.'..name end}) end

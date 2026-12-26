@@ -293,7 +293,10 @@ return function(R, C, U, I)
         end
         local function paint()
             record.painting = true
-            widget:SetRealValue(record.value == 'infinite' and hi or math.max(lo, math.min(hi, record.value)))
+            local number = record.value == 'infinite' and hi or record.value
+            widget:SetRealValue(math.max(lo, math.min(hi, number)))
+            -- (past the slider's ends too: a -4 on a slider from 0 is no default, though both stand at its end)
+            widget.RealValue = number
             widget:CheckDefaultToUpdateUI()
             widget.InputField:SetText(FText(shown()))
             record.painting = false

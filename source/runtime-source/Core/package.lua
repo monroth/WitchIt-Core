@@ -3,7 +3,7 @@ return function(R)
     local C={}
     local gp=StaticFindObject('/Script/Engine.Default__GameplayStatics')
     local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
-    local current={role='offline',mode='none',is_creative=false,is_playtest=false,is_vanilla_session=true}
+    local current={role='offline',mode='none',is_creative=false,is_playtest=false,is_vanilla_session=false}
     local known   -- (the session's facts its listeners were last told, as one line: see refresh)
     local listeners={}
     local transport   -- (Core's side of the mod data channel: net.lua, made below)
@@ -84,7 +84,7 @@ return function(R)
     -- listeners hear it only when a fact really changed (review 11-22: every one of 14 events told every mod - the rules
     -- went to every guest 6-7 times a map, and AutoHost, WorldKit and the HUD each worked the role out again).
     local function derive(world,pc)
-        local s={world=world,pc=pc,is_vanilla_session=not C.mods or C.mods.vanilla_session(),is_official=C.mods~=nil and C.mods.official_session()}
+        local s={world=world,pc=pc,is_official=C.mods~=nil and C.mods.official_session()}
         if world then
             s.gm=R.valid(gp:GetGameMode(world));s.gs=R.valid(gp:GetGameState(world))
             s.gi=R.valid(gp:GetGameInstance(world))
@@ -95,6 +95,8 @@ return function(R)
         -- server it is connected to (client), or no server at all (offline: menus, Creative alone).
         s.role='offline'
         if world and not system:IsStandalone(world) then s.role=system:IsServer(world) and 'host' or 'client' end
+        -- (no server, no vanilla server: the menu's rules pages show the mods' rows, TODO 414 - hidden there since 19.12)
+        s.is_vanilla_session=s.role~='offline' and (not C.mods or C.mods.vanilla_session())
         s.is_creative=s.gs~=nil and className(s.gs)=='B_CreativeGameState_C'
         s.is_playtest=s.is_creative and s.gs.IsPlayTestMode==true
         if s.gi then
