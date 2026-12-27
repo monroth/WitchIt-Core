@@ -10,7 +10,7 @@ local function level(world) return world and world:GetFullName():match('([^%.:]+
 -- (as Core's C: its level and C.owns over a test's session)
 local function core(session) return {level=level,session=session,owns=function(s) return (s or session()).role~='client' end} end
 local function runtime()
- local r={json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua'),hooks={},events={}}
+ local r={json=J,base64=dofile('candidate/runtime-source/WitchItRuntime/Scripts/base64.lua'),lz=dofile('candidate/runtime-source/WitchItRuntime/Scripts/lz.lua'),hooks={},events={}}
  function r.post(path,fn) r.hooks[path]=fn end
  function r.on(event,fn) local was=r.events[event];r.events[event]=was and function(...) was(...);fn(...) end or fn end
  function r.log() end
@@ -70,6 +70,12 @@ assert(big.n==2 and #big.payload==100000,'The newest long value arrives whole')
 local count=delivered
 hn.publish('big',{n=3,payload=string.rep('c',100000)});ht.remove(hostpc);flush()
 assert(delivered==count+12 and big.n==2,'A departed peer receives nothing more')
+-- A guest whose Core reads packed values gets a long one packed: far fewer chunks, the same value.
+ht.add(hostpc,true);hr.timers={};delivered=0
+hn.publish('big',{n=30,payload=string.rep('wall 17;',20000)});flush()
+assert(big.n==30 and #big.payload==160000 and delivered<12,'a long value goes packed: '..delivered)
+delivered=0;hn.publish('map',{name='short again'});assert(seen.name=='short again' and delivered==1)
+ht.remove(hostpc);hr.timers={}
 
 -- Acknowledgements: at most 96 chunks on their way unacknowledged; a silent peer gets nothing
 -- more until it acknowledges.
@@ -220,4 +226,9 @@ en.event('example.blink',{n=8})
 assert(#onGuest==6,'an event of another level is not shown')
 guestWorld3=eworld;egt.flush()
 assert(#onGuest==6,'nor handed over on arriving there')
+-- A guest's connection: the most the host's own settings allow, never less than it has.
+for _,case in ipairs({{20000,100000,100000,100000},{20000,60000,100000,60000},{20000,100000,15000,20000},{150000,100000,100000,150000},{20000,200000,200000,100000}}) do
+    local c=game.stub(NETCONNECTION,{CurrentNetSpeed=case[1],Driver=game.stub('/Script/Engine.NetDriver',{MaxClientRate=case[2],MaxInternetClientRate=case[3]})})
+    en.fast(c);assert(c.CurrentNetSpeed==case[4])
+end
 print('PASS network: latest values, requests (offline answered here), pacing, acknowledged window, events')

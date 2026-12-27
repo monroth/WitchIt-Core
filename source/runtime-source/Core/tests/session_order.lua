@@ -36,6 +36,7 @@ local C={net={},level=function() return 'test' end,modes={chosen=function() end,
 dofile('candidate/runtime-source/Core/game.lua')(R,C)
 -- Plus is a choice made on a MatchOptions object, never a saved preference.
 function C.net.publish(topic,value) end
+function C.net.fast(connection) connection.CurrentNetSpeed=100000 end
 function C.net.watch(topic,fn) watch[topic]=fn end
 function C.net.on_request(topic,fn) requests[topic]=fn end
 local sent=0
@@ -197,6 +198,6 @@ local partial;partial=load('candidate/runtime-source/Core/mods.lua')(R,C,T,funct
 -- Only the loaded mods say when they are needed: here Match Rules ++.
 R.test_owner='MatchRulesPlusPlus';partial.require(function() return true end)
 local out={Settings=map()};hooks['pre'..SESSION..'OnlineSessionSubsystemCreateSession:CreateSession']({},gi,{},'name',out)
-assert(not policy and J.encode(partial.identity.required)==J.encode({matchrulesplusplus='0.6.1'}),'Only installed public gameplay packages that say so are required')
+assert(not policy and J.encode(partial.identity.required)==J.encode({matchrulesplusplus='0.6.2'}),'Only installed public gameplay packages that say so are required')
 io.open=open;dofile=load
 print('Core fixed session policy, advertisements, inventory and compatibility checks passed')

@@ -17,8 +17,8 @@ return function(R,C,U)
     -- A kind's icon on an image of the game's (its tint, else white).
     function M.icon(image,def) image:SetBrushFromTexture(asset(def.icon),false);image:SetColorAndOpacity(def.tint or {R=1,G=1,B=1,A=1}) end
 
-    -- Where markers are edited: Creative outside Playtest (the host places them; every player changes them -
-    -- TODO 316, Anium 11-20: in his mod guests changed them too - a guest's change goes to the host, M.set).
+    -- Where markers are edited: Creative outside Playtest, by every player (TODO 316, Anium 11-20, 26.12: in his mod
+    -- guests placed and changed them too): the host makes the block of each (palette.lua), a guest's change goes to it (M.set).
     local function editing(s) return s.mode=='creative' and R.valid(s.gs) and not s.is_playtest end
     function M.editing() return editing(C.session()) end
     function M.host() return C.owns() end
@@ -139,7 +139,11 @@ return function(R,C,U)
     -- A marker changed in the editor: saved on its block, drawn, and what depends on it drawn again. The host does it;
     -- a guest asks the host (the block by the id both know), and its block changes as the host's change reaches it.
     function M.set(actor,info)
-        if not M.host() then C.net.request('mapmarkers.set',{block=K.block_id(actor),info=info});return end
+        if not M.host() then
+            C.net.request('mapmarkers.set',{block=K.block_id(actor),info=info})
+            known[actor:GetAddress()]={copy(info),kinds[info.kind]}   -- (the answer here meanwhile: its panel is built again before the host's change is back)
+            return
+        end
         local before=M.marker(actor)
         M.stamp(actor,info);M.look(actor,info)
         M.changed(actor,before);M.changed(actor,info)

@@ -2,7 +2,7 @@
 -- native primitives. It knows nothing about any mod.
 local dir=debug.getinfo(1,'S').source:match('^@(.+[\\/])')
 return function()
-    local R={json=dofile(dir..'json.lua'),base64=dofile(dir..'base64.lua')}
+    local R={json=dofile(dir..'json.lua'),base64=dofile(dir..'base64.lua'),lz=dofile(dir..'lz.lua')}
     local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
 
     -- UE4SS passes hook parameters wrapped; callbacks receive plain values.

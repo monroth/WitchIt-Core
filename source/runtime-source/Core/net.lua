@@ -1,6 +1,6 @@
 -- Mod data between the host and its guests, by topic. The host publishes values to
 -- every guest; a guest sends requests to the host. A message is one JSON value,
--- base64 encoded and cut into chunks, one native RPC per chunk:
+-- base64 encoded (a long one packed first: lz.lua) and cut into chunks, one native RPC per chunk:
 -- ClientSetRevisionNumber to a guest, ExecuteConsoleCommandFromClient to the host.
 -- A short message goes out at once. A long one goes out in bursts paced to a share
 -- of the connection's rate, and its receiver acknowledges what arrived: at most WINDOW
@@ -34,9 +34,11 @@ return function(R,C)
     local BURST=12    -- chunks sent together, about 8 KB
     local SHARE=.75   -- of the connection's rate a long message may use
     local WINDOW=96   -- chunks on their way unacknowledged (the engine allows 256 reliable calls)
+    local PACKED,MARK=BURST*CHUNK//4*3,'Z'   -- a value longer than one burst goes packed, under a mark no JSON begins with
     local ACK=24      -- a receiver acknowledges every ACK chunks and the last
     local ACK_PREFIX='WIR4A:'
     local latest,watchers,events,requests,peers={},{},{},{},{}
+    local packs={}    -- [controller address] = a guest whose Core reads packed values (since 0.5.7)
     local waiting={}  -- [topic] = {level, value, pc}: sent for a level this guest has not reached yet
     local incoming={} -- [controller address][topic] = message being assembled
     local outgoing={} -- [controller address] = {pc=, messages={}, cancel=}
@@ -54,7 +56,9 @@ return function(R,C)
     local function send(pc,down,topic,value,event,own)
         serial=serial+1
         if down then value={level=C.level(C.session().world),value=value,own=own} end
-        local body=R.base64.encode(R.json.encode(value,N.LIMIT))
+        local bytes=R.json.encode(value,N.LIMIT)
+        if down and #bytes>PACKED and packs[pc:GetAddress()] then bytes=MARK..R.lz.pack(bytes) end
+        local body=R.base64.encode(bytes)
         local count=math.ceil(#body/CHUNK)
         local chunks={}
         local prefix=event and EVENT_PREFIX or PREFIX
@@ -159,14 +163,20 @@ return function(R,C)
         local pc=R.valid(ps) and R.valid(ps:GetOwner())
         if pc then send(pc,true,topic,value,true,true) end
     end
+    -- A guest's connection at the most the game lets a host send (its own setting: 100 KB a second). The game begins
+    -- with 20, which a mod's data, or a map sent object by object, fills for many seconds.
+    function N.fast(connection)
+        local driver=connection.Driver
+        connection.CurrentNetSpeed=math.max(connection.CurrentNetSpeed,math.min(100000,driver.MaxClientRate,driver.MaxInternetClientRate))
+    end
     -- Core's connection handling: the guest's per-world inventory, and the host's peers.
     function T.request(pc,topic,value) send(pc,false,topic,value) end
-    function T.add(pc) peers[pc:GetAddress()]=pc end
+    function T.add(pc,reads_packed) peers[pc:GetAddress()],packs[pc:GetAddress()]=pc,reads_packed end
     function T.remove(pc)
         local key=pc:GetAddress()
         local queue=outgoing[key]
         if queue and queue.cancel then queue.cancel() end
-        peers[key],incoming[key],outgoing[key]=nil,nil,nil
+        peers[key],packs[key],incoming[key],outgoing[key]=nil,nil,nil,nil
     end
     function T.replay(pc)
         for topic,value in pairs(latest) do send(pc,true,topic,value) end
@@ -206,7 +216,9 @@ return function(R,C)
         if index<count then return end
         open[slot]=nil
         local ok,value=pcall(function()
-            return R.json.decode(R.base64.decode(table.concat(message.parts)),N.LIMIT)
+            local bytes=R.base64.decode(table.concat(message.parts))
+            if bytes:sub(1,1)==MARK then bytes=R.lz.unpack(bytes:sub(2),N.LIMIT) end
+            return R.json.decode(bytes,N.LIMIT)
         end)
         if not ok then R.log('Core','Ignored malformed mod data: %s',topic);return end
         if not down then requests[topic](pc.PlayerState,value);return end
@@ -241,7 +253,7 @@ return function(R,C)
     R.post(PC..'ExecuteConsoleCommandFromClient',function(pc,text) receive(pc,text,false) end)
     -- Pending bursts are world timers; the runtime cancels them with the world.
     -- (what waits for a level stays through the travel; off a server it is nobody's)
-    R.on('world_end',function() latest,peers,incoming,outgoing={},{},{},{} end)
+    R.on('world_end',function() latest,peers,packs,incoming,outgoing={},{},{},{},{} end)
     function T.left() waiting={} end
     return N,T
 end

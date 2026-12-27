@@ -3,7 +3,7 @@
 --   K.records(actor)                    -> {[id]={version=,data=}} of one block
 --   K.write(actor,id,version,data)      one record of a block; nil data removes it (it reaches the other
 --                                       machines' readers as an arrival, below; a block's first record is
---                                       written as it is placed)
+--                                       written as it is placed); the host's blocks, or a guest's own
 --   K.module(id,spec)                   spec.save() returns version,data for the whole map, or nil;
 --                                       spec.package/spec.name: the mod that registered it, its name;
 --                                       spec.optional: maps play without it (editor data); a mode's own
@@ -48,17 +48,23 @@ return function(R,C,K,codec)
     -- undo too), so the id goes out with the block's first replication and a copy never keeps its original's - and a
     -- block its first record (MapMarkers stamps a marker as it is placed: a record first written on a block placed
     -- long before reaches the guests with the block's next arrival). Every other machine knows its blocks by their
-    -- ids from when they take their bytes in.
+    -- ids from when they take their bytes in. A guest's own blocks (what it is about to place) are its alone: they get no
+    -- id, are not found by the one they were copied with, and nobody is told of them.
     local ID,TOPIC='core.block','mapkit.block'
     local given=0              -- (the host's ids of this run)
     local byId,idAt={},{}      -- (this machine's blocks: id -> block, block address -> id)
-    local function newId(records) given=given+1;records[ID]={version=1,data=tostring(given)} end
+    local function known(actor,id) byId[id],idAt[actor:GetAddress()]=actor,id end
+    local function newId(actor,records)
+        given=given+1;records[ID]={version=1,data=tostring(given)}
+        known(actor,records[ID].data)
+    end
     R.post(blocks..':InitMaterialsBySavedIndices',function(actor)
         local game,records=codec.split(bytes(actor))
         if not game or next(records)==nil then return end
-        if actor:HasAuthority() then newId(records);K.set_bytes(actor,list(codec.join(game,records))) end
-        local id=records[ID] and records[ID].data
-        if id then byId[id],idAt[actor:GetAddress()]=actor,id end
+        if actor:HasAuthority() then
+            if not C.owns() then return end
+            newId(actor,records);K.set_bytes(actor,list(codec.join(game,records)))
+        elseif records[ID] then known(actor,records[ID].data) end
     end)
     R.on('actor_end',function(actor)
         local id=idAt[actor:GetAddress()]
@@ -83,11 +89,11 @@ return function(R,C,K,codec)
         local game,records=codec.split(was)
         assert(game,'broken map data on '..actor:GetFullName())
         records[id]=data and {version=version,data=data} or nil
-        if next(records) and not records[ID] then newId(records) end
+        if next(records) and not records[ID] and C.owns() then newId(actor,records) end
         local joined=codec.join(game,records)
         if joined==was then return end
         K.set_bytes(actor,list(joined))
-        if actor.bReplicates then   -- (the game has no GetIsReplicated, live VM2 22.11)
+        if actor.bReplicates and C.owns() then   -- (the game has no GetIsReplicated, live VM2 22.11)
             C.net.event(TOPIC,{block=records[ID].data,id=id,version=version,data=data and R.base64.encode(data)})
         end
     end

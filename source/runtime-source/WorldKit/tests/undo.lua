@@ -14,6 +14,7 @@ R.asset=function(p) return StaticFindObject(p) end
 R.native.on_input=R.native.on_input or function() end
 R.native.key_down=R.native.key_down or function() return false end
 R.assets=function() end
+R.packages={UIKit = {close_colour = function() end, over_colour = function() return false end}}   -- (UIKit's colour window: WorldKit closes it with another selection)
 R.valid=R.valid or function(v) if v~=nil and (type(v)~='table' or v.IsValid==nil or v:IsValid()) then return v end end
 local pc=game.stub('/Game/Blueprints/Gamemodes/CreativeMode/B_CreativePlayerController.B_CreativePlayerController_C',{IsLocalController=function() return true end,IsValid=function() return true end})
 local session={is_creative=true,pc=pc}

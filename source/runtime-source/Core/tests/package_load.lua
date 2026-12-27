@@ -18,7 +18,7 @@ RegisterBeginPlayPostHook=function() end
 RegisterEndPlayPreHook=function() end
 local hooks=0
 local settings={}
-local R={log=function() end,packages={WindowKit=stand_in()},loaded=setmetatable({},{__index=function() return true end}),package_ids={'Core','UIKit','WindowKit','EffectKit','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus','PrivateCosmetics','WitchRespawns','FairTeams'},json=dofile(root..'WitchItRuntime/Scripts/json.lua'),base64=dofile(root..'WitchItRuntime/Scripts/base64.lua'),native=stand_in(),saved_root='/saved/'}
+local R={log=function() end,packages={WindowKit=stand_in()},loaded=setmetatable({},{__index=function() return true end}),package_ids={'Core','UIKit','WindowKit','EffectKit','FillAPotPlus','MatchRulesPlusPlus','BaseWorldPlus','PrivateCosmetics','WitchRespawns','FairTeams','MapSync','MainMenu'},json=dofile(root..'WitchItRuntime/Scripts/json.lua'),base64=dofile(root..'WitchItRuntime/Scripts/base64.lua'),native=stand_in(),saved_root='/saved/'}
 function R.pre(_,fn) assert(type(fn)=='function');hooks=hooks+1 end
 function R.observe(_,fn) assert(type(fn)=='function');hooks=hooks+1 end
 function R.post(_,fn) assert(type(fn)=='function');hooks=hooks+1 end
@@ -35,6 +35,7 @@ function R.log() end
 function R.after() return function() end end
 function R.next_frame() return function() end end
 function R.find_all() return {} end
+function R.local_player() end
 R.asset=function() return stand_in() end
 R.on_asset=function() return function() end end
 R.assets=function() end
@@ -51,8 +52,8 @@ local C={state=function() end,report=dofile('candidate/runtime-source/Core/repor
     modes={register=function() end}}
 dofile(root..'Core/tests/lib/scoped.lua')(R,C)
 dofile(root..'Core/game.lua')(R,C)
-local U=stand_in()
-for _,id in ipairs({'MapKit','RulesKit','EffectKit','WorldKit','MapMarkers','Pause','WitchRespawns','BaseWorldPlus','FillAPotPlus','MatchRulesPlusPlus','FairTeams'}) do
+local U=stand_in();R.packages.UIKit=U
+for _,id in ipairs({'MapKit','RulesKit','EffectKit','WorldKit','MapMarkers','Pause','MapSync','MainMenu','WitchRespawns','BaseWorldPlus','FillAPotPlus','MatchRulesPlusPlus','FairTeams'}) do
     R.packages[id]=dofile(root..id..'/package.lua')(R,C,U)
 end
 assert(hooks>=245,'Every package registered all of its hooks')

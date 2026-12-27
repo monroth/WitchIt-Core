@@ -4,7 +4,11 @@ Widgets accept `(parent, opts)` and return the native widget plus a silent sette
 
 `on_press(widget, fn, {area})` gives a press of the left button on that widget to fn — one press goes to the one control under the mouse (the innermost); `area` finds a widget the engine does not hit-test by the mouse's place on it. `on_any_press(fn)` hears every press after that control (a window coming up, an open list closing). `under(widget, area)` says whether the mouse is on a shown widget.
 
-`colour(parent, {h, s, v, on_change(h, s, v)})` is the mods' one colour picker (every colour control uses it: windows and the game's panels): the shape the player chose in Settings > Mods (square, wheel, ring and triangle, ring and square), the game's sliders for H S V and R G B, a #RRGGBB field and the recent colours; it returns the widget and `set(h, s, v)`. `rgb(h, s, v)` gives red, green, blue (0..1), `hsv(r, g, b)` hue (0..360), saturation, value.
+`colour(parent, {h, s, v, on_change(h, s, v)})` is the mods' one colour picker (every colour control uses it: windows and the game's panels): the shape the player chose in Settings > Mods > Colours (square, wheel, ring and triangle, ring and square), the game's sliders for H S V and R G B, a #RRGGBB field and the recent colours; it returns the widget and `set(h, s, v)`. `rgb(h, s, v)` gives red, green, blue (0..1), `hsv(r, g, b)` hue (0..360), saturation, value.
+
+`colour_place(place)` announces a colour of the game's edit screen that may be any colour, as the mod builds the panel it stands in: a small button by it opens the colour window for that one colour, beside the panel and in its look. `place` is `{widget, title, get() -> {R, G, B}, set({R, G, B}), strength}`; `strength` (`{max, label, scale, fmt, step}`) is for a colour that may be stronger than a plain one. `colour_changed(widget)` tells that the game changed the colour: the open window shows it. `close_colour()` closes the window and `over_colour()` says whether the mouse is on it (WorldKit uses both: another selection closes it, a press on it is no click in the level). A mod with a colour window of its own takes the places with `on_colour_place(fn)` and the changes with `on_colour_change(fn)`.
+
+`icon(parent, {image, size, tooltip, on_click})` is a button that is a picture.
 
 `menu_entry` accepts a cooked screen asset name (MainMenu or a Play asset) or a full class path; `anchor` is a bound-child name. Its click receives the owning screen. New entries append with the anchor's slot style, leaving native controls attached. The mods' tabs in Game Rules and their rule rows are RulesKit's (`K.tab`, `K.open`, `K.rows`).
 
@@ -16,4 +20,4 @@ Settings/Hotkeys edits Runtime's declared inventory through R.hotkeys/R.set_hotk
 
 Offline checks under `tests/` cover fixed-API startup and real hook ordering for control edits, cached menus and nested native dialogs. They do not establish live Slate appearance, native PRE interception, networking, or two-player Creative acceptance.
 
-A mod's options go to Settings > Mods through the runtime's `R.options(build)`: the mod's name (from its manifest), then the controls `build(rows, U)` adds and returns.
+A mod's options go to Settings > Mods through the runtime's `R.options(build, title)`: the title, or the mod's name (from its manifest), then the controls `build(rows, U)` adds and returns.

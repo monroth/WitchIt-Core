@@ -8,7 +8,7 @@ end
 local original=widget(2)
 local session={pc=pc,gi=game.stub('/Game/Blueprints/Core/B_GameInstance.B_GameInstance_C',{MenuUIManager=game.stub('/Game/Blueprints/UserInterface/B_MenuUIManager.B_MenuUIManager_C',
     {CurrentMenuState=8,MenuStateWidgets={ForEach=function(_,fn) fn({get=function() return 8 end},{get=function() return original end}) end}})}),is_creative=true}
-local R={log=function() end,pre=function(path,fn) pre[path]=fn end,post=function(path,fn) post[path]=fn end,valid=function(x) return x~=nil end}
+local R={log=function() end,pre=function(path,fn) pre[path]=fn end,post=function(path,fn) post[path]=fn end,valid=function(x) if x~=nil and not x.gone then return x end end}
 function R.next_frame(fn)
     local job={fn=fn}; queue[#queue+1]=job
     return function() job.fn=nil end
@@ -112,5 +112,32 @@ menu_close({},under); frame()
 assert(pc.mode=='IM_GameAndUI','a dialog closing under an open window leaves the window its input')
 I.release(window,'now')
 assert(pc.mode=='IM_GameOnly','the window let go: the input from before the dialog')
+-- A tool window gives back what it found only while the input is still its own (TODO 426, Anium's report of 26.12).
+local pause=widget(50)
+library:SetInputMode_UIOnlyEx(pc,pause,0,false); pc.bShowMouseCursor=true
+local tool=I.take(pc)
+assert(pc.mode=='IM_GameAndUI' and pc.bShowMouseCursor,'a window takes the mouse')
+library:SetInputMode_GameOnly(pc,false); pc.bShowMouseCursor=false; pause.gone=true   -- (the pause menu closes under the window)
+I.release(tool,'now')
+assert(pc.mode=='IM_GameOnly' and not pc.bShowMouseCursor,'the pause menu it was opened over is gone: the game keeps its own input')
+tool=I.take(pc)
+local ending=widget(51); library:SetInputMode_UIOnlyEx(pc,ending,0,false); pc.bShowMouseCursor=true   -- (the round ends)
+I.release(tool,'now')
+assert(pc.mode=='IM_UIOnly' and pc.bShowMouseCursor,'opened in play, closed over the end screen: the end screen keeps the input')
+library:SetInputMode_GameOnly(pc,false); pc.bShowMouseCursor=false
+-- A message over the window gives it its input back; the window then still gives back what it found.
+tool=I.take(pc)
+U.message('Over a window',''); menu_close({},current); library:SetInputMode_GameOnly(pc,false); frame()
+assert(pc.mode=='IM_GameAndUI','the message closed: the window has the mouse again')
+I.release(tool,'now')
+assert(pc.mode=='IM_GameOnly' and not pc.bShowMouseCursor,'and the window gives back the input it found')
+-- Closed under a message, opened before the game's own change: the message gives back what it found itself.
+tool=I.take(pc)
+library:SetInputMode_UIOnlyEx(pc,ending,0,false)
+U.message('Over the end screen',''); I.release(tool,'now'); menu_close({},current); frame()
+assert(pc.mode=='IM_UIOnly' and restored[#restored]==51,'the message closed: the end screen has the input')
+-- A screen gone with nothing said about the input: the rest of the input comes back without it.
+tool=I.take(pc); ending.gone=true; I.release(tool,'now')
+assert(pc.mode=='IM_UIOnly' and restored[#restored]=='viewport')
 for _, reset in ipairs(I.resets) do reset() end
 print('UIKit native dialog close-order checks passed')

@@ -1,8 +1,8 @@
 -- The settings of the selected markers (all of one kind) in the edit screen's World settings tab,
 -- made of the game's own controls. The panel is the same for every kind; the kind fills it
 -- (def.panel): colour (true: a colour section with the colour and seven swatches, without a title of its
--- own; the colour is announced as a colour place, U.colour_place: a mod with a colour window, Creative
--- Tools, puts its button by it; user 11-20: no picker of its own, no Auto), top(P) (above the colour section), colourFields(P) (after the swatches),
+-- own; the colour is announced as a colour place, U.colour_place: UIKit puts the button of its colour
+-- window by it; user 11-20: no picker of its own, no Auto), top(P) (above the colour section), colourFields(P) (after the swatches),
 -- fields(P) (after the colour section), check()
 -- -> title, text (the "Check map problems" button). P: the panel's helpers below.
 return function(R,C,U,M)
@@ -289,7 +289,7 @@ return function(R,C,U,M)
                 if i<#choices then choice.widget:SetNavigationRuleExplicit(1,choices[i+1].widget) end
             end
             if spec.colourFields then spec.colourFields(P) end
-            -- (any colour: wherever a mod offers a colour window for a colour place)
+            -- (any colour: UIKit's colour window)
             U.colour_place({widget=showcase,title=def.title..' colour',
                 get=function() local c=first.colour;return {R=c.R,G=c.G,B=c.B} end,
                 set=function(c)

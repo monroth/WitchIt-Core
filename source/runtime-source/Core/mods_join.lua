@@ -96,13 +96,6 @@ return function(S)
         p.asked=true
         T.send(p.pc,'core.identity',S.identity)
     end
-    local function correct_rate(p)
-        local connection=p.transport
-        if connection.CurrentNetSpeed~=20000 then return end
-        local driver=connection.Driver
-        local cap=math.min(100000,driver.MaxClientRate,driver.MaxInternetClientRate)
-        if cap>20000 then connection.CurrentNetSpeed=cap end
-    end
     local SESSION='/Script/OnlineSubsystemBlueprints.'
     -- Hosting these options: the setting that decides (Creative's or the other modes'), and whether
     -- the server is vanilla.
@@ -202,9 +195,9 @@ return function(S)
         R.log('Core','Modpack from %s: %s',p.name,p.message and 'mismatch' or 'ok')
         if p.message then kick(p) end
         if not S.identity.vanilla and not p.kicked then
-            T.add(pc)
+            T.add(pc,P.compare(value.core,'0.5.7')>=0)
             T.replay(pc)
-            correct_rate(p)
+            C.net.fast(p.transport)
         end
     end)
     -- The match as a join or a leave found it, for the log.
@@ -239,7 +232,7 @@ return function(S)
         local p=peer(pc)
         if p.kicked then return end
         if not p.loaded then p.loaded=true;R.log('Core','World loaded by %s (modpack %s)',p.name,p.packages and 'known' or 'not yet') end
-        if p.packages and not p.message then correct_rate(p) end
+        if p.packages and not p.message then C.net.fast(p.transport) end
         ask(p)
     end
     R.post('/Script/Engine.PlayerController:ServerShortTimeout',function(pc) ready(pc,false) end)

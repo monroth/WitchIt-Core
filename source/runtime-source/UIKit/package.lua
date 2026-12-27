@@ -39,7 +39,7 @@ return function(R, C)
             drop(id, state)
         end
     end
-    for _, module in ipairs({'actions', 'widgets', 'mouse', 'fields', 'dialogs', 'overlay', 'navigation', 'screens', 'browser', 'keybindings', 'labels', 'colour'}) do
+    for _, module in ipairs({'actions', 'widgets', 'mouse', 'fields', 'dialogs', 'overlay', 'navigation', 'screens', 'browser', 'keybindings', 'labels', 'picker', 'colour'}) do
         dofile(directory..module..'.lua')(R, C, U, I)
     end
     -- The building blocks of UIKit's controls (owner screens, game widgets, actions, removal), for

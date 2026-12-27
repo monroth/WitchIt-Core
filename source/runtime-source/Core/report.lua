@@ -43,12 +43,16 @@ return function(R, C)
         for _,id in ipairs(R.native.file_list(R.saved_root)) do
             add(files,'settings/'..id..'.json',R.saved_root..id..'/settings.json')
         end
-        local crashes=R.saved_root..'../Crashes/'
-        local folders=R.native.file_list(crashes)
-        for i=#folders,math.max(1,#folders-2),-1 do
-            add(files,'crashes/'..folders[i]..'.xml',crashes..folders[i]..'/CrashContext.runtime-xml')
+        -- (the three newest by the time each crash report tells itself: their folders' names are random)
+        local crashes,dated=R.saved_root..'../Crashes/',{}
+        for _,name in ipairs(R.native.file_list(crashes)) do
+            local bytes=R.native.file_read(crashes..name..'/CrashContext.runtime-xml')
+            local time=bytes and tonumber(bytes:match('<TimeOfCrash>(%d+)</TimeOfCrash>'))
+            if time then dated[#dated+1]={name=name,time=time,bytes=bytes} end
         end
-        if folders[#folders] then add(files,'crashes/latest.dmp',crashes..folders[#folders]..'/UEMinidump.dmp') end
+        table.sort(dated,function(a,b) return a.time>b.time end)
+        for i=1,math.min(3,#dated) do files[#files+1]={name='crashes/'..dated[i].name..'.xml',bytes=dated[i].bytes} end
+        if dated[1] then add(files,'crashes/latest.dmp',crashes..dated[1].name..'/UEMinidump.dmp') end
         return files
     end
     local folder=(R.saved_root or ''):gsub('WitchItRuntime/$','Reports/')

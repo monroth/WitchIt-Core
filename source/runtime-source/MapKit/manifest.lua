@@ -1,2 +1,2 @@
-return {id='MapKit',version='0.1.1',needs={'UIKit'},mod='mapkit',source='monroth/WitchIt-Core',name='MapKit',tags={'technical'},sync=false,
+return {id='MapKit',version='0.1.2',needs={'UIKit'},mod='mapkit',source='monroth/WitchIt-Core',name='MapKit',tags={'technical'},sync=false,
     description='Library: the mods\' data in map files, the map lists and the map a match plays.'}

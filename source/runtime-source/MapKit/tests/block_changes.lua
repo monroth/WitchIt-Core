@@ -8,16 +8,16 @@ local game=dofile('review-tests/reflection/game.lua')
 local CLASS='/Game/Blueprints/StaticProps/Placeable/BP_PlaceableStaticProp.BP_PlaceableStaticProp_C'
 local addresses=0
 -- A block on one machine; it takes its bytes in (the game's InitMaterialsBySavedIndices) as it begins there.
-local function block(machine,text,replicates)
+local function block(machine,text,replicates,own)
     addresses=addresses+1
-    local b={arr={},inits=0,machine=machine,address=addresses}
+    local b={arr={},inits=0,machine=machine,address=addresses,own=own}
     for i=1,#text do b.arr[i]=text:byte(i) end
     local list={ForEach=function(_,fn) for i,v in ipairs(b.arr) do fn(i,{get=function() return v end}) end end}
     setmetatable(b,{__index=function(_,k) if k=='SavedMaterialIndices' then return list end end,
         __newindex=function(t,k,v) if k=='SavedMaterialIndices' then t.arr=v else rawset(t,k,v) end end})
     function b:GetFullName() return 'BP_PlaceableStaticProp_C /Game/L.L:PersistentLevel.B' end
     function b:GetAddress() return self.address end
-    function b:HasAuthority() return self.machine.host end
+    function b:HasAuthority() return self.machine.host or self.own==true end   -- (own: a guest's, made on its machine)
     b.bReplicates=replicates~=false
     function b:InitMaterialsBySavedIndices()
         self.inits=self.inits+1
@@ -41,7 +41,7 @@ local function machine(host)
     local R={base64=base64,log=function(_,f,...) logs[#logs+1]=string.format(f,...) end,native={on_save=function() end},valid=function(o) return o end}
     function R.post(path,fn) m.posts[path]=m.posts[path] or {};table.insert(m.posts[path],fn) end
     function R.on(event,fn) m.events[event]=m.events[event] or {};table.insert(m.events[event],fn) end
-    local C={net=net,replicate=function(o,field,value) o[field]=value end}
+    local C={net=net,replicate=function(o,field,value) o[field]=value end,owns=function() return host end}
     m.K={}
     dofile('candidate/runtime-source/MapKit/records.lua')(R,C,m.K,codec)
     function m.ended(b) for _,fn in ipairs(m.events.actor_end or {}) do fn(b,0) end end
@@ -93,6 +93,7 @@ assert(idOf(guestBlock)==original,'the block keeps its id')
 local placed=block(host,'\1\2')
 host.K.write(placed,'anium.imp',1,'type A')
 assert(idOf(placed),'the first record brings the block\'s id')
+assert(host.K.block(idOf(placed))==placed and host.K.block_id(placed)==idOf(placed),'the host finds it by that id: a guest\'s change of it comes by it')
 local guestPlaced=block(guest,text(placed))
 host.K.write(placed,'anium.imp',1,'type B')
 assert(guestPlaced.inits==1 and guest.K.records(guestPlaced)['anium.imp'].data=='type B','found by the id it came with')
@@ -112,6 +113,15 @@ local preview=block(host,'\1\2',false)
 local inits=guestPlaced.inits
 host.K.write(preview,'anium.imp',1,'type B')
 assert(guestPlaced.inits==inits and guestCopy.inits==0,'nothing told for a preview')
+-- What a guest is about to place is its own (Anium 26.12: guests place markers too): marked there, with no id, nobody
+-- told; a copy of the host's block does not answer to its original's id.
+local changed=guestPlaced.inits
+local own=block(guest,'\1\2',true,true)
+guest.K.write(own,'anium.imp',1,'type C')
+assert(guest.K.records(own)['anium.imp'].data=='type C' and not idOf(own),'marked, without an id')
+local ownCopy=block(guest,text(guestCopy),true,true)
+assert(guest.K.block(idOf(guestCopy))==guestCopy and guest.K.block_id(ownCopy)==nil,'the host\'s block keeps its id there')
+assert(guestPlaced.inits==changed and guestCopy.inits==0,'nobody told')
 -- Every machine finds a block by the id both know: a guest names a block to the host by it (TODO 316).
 assert(host.K.block(host.K.block_id(hostBlock))==hostBlock and host.K.block_id(hostBlock)==original,'the host finds its block by the id')
 print('PASS MapKit: a changed block reaches the other machines as an arrival, found by its id')

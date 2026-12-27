@@ -75,7 +75,9 @@ return function(R,C,M)
         if def.created then def.created(info) end
         return info
     end
-    M.onEditorHost.post('/Game/UserInterface/PropCollection/WB_PropButton.WB_PropButton_C:Clicked',function(w)
+    -- (on every machine: a guest's block about to be placed is its own, and what a guest sends the host as it places it
+    -- is the prefab colour - unmarked, the host placed the plain carrier, a green screen: Anium 26.12)
+    M.onEditor.post('/Game/UserInterface/PropCollection/WB_PropButton.WB_PropButton_C:Clicked',function(w)
         local picked=aliases[w.ItemData:GetFullName()]
         R.log('MapMarkers','Palette block picked: %s',picked and 'marker '..tostring(picked.title) or 'an ordinary block')
         for _,actor in ipairs(M.values(w:GetOwningPlayer().ActorsToPlace)) do

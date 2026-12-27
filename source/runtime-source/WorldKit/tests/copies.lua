@@ -9,7 +9,7 @@ R.finally = function(fn, after, ...) local r = table.pack(xpcall(fn, debug.trace
 R.call = function(fn, ...) return fn(...) end
 R.values = function(t) return t end
 R.valid = function(v) if v ~= nil and (type(v) ~= 'table' or v.IsValid == nil or v:IsValid()) then return v end end
-R.packages = {MapKit = {set_bytes = function() end}}
+R.packages = {MapKit = {set_bytes = function() end}, UIKit = {close_colour = function() end, over_colour = function() return false end}}
 local LIGHT_PATH = '/Game/Blueprints/StaticProps/Placeable/Utility/BP_PlaceableLight.BP_PlaceableLight_C'
 local LIGHT = game.stub('/Script/Engine.BlueprintGeneratedClass', {IsValid = function() return true end, GetFullName = function() return 'BlueprintGeneratedClass ' .. LIGHT_PATH end})
 StaticFindObject = function(p)

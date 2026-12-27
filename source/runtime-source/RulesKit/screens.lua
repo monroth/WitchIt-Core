@@ -16,12 +16,12 @@ return function(R, C, U, I, B)
         local function change(value) B.set(pkg, spec.key, value) end
         if spec.kind == 'bool' then
             return U.checkbox(parent, {label = spec.label, tooltip = spec.help,
-                value = B.shown(pkg, spec.key), default = spec.initial, on_change = change})
+                value = B.shown(pkg, spec.key), default = B.base(pkg, spec.key), on_change = change})
         elseif spec.kind == 'number' then
             return U.slider(parent, {label = spec.label, tooltip = spec.help, min = spec.sliderMin or spec.min,
                 max = spec.sliderMax or spec.max, step = spec.step, kind = spec.integer and 'int' or nil,
                 input_min = spec.min or -math.huge, input_max = spec.max or math.huge, infinite = spec.infinite,
-                default = spec.initial, value = B.shown(pkg, spec.key), on_commit = change})
+                default = B.base(pkg, spec.key), value = B.shown(pkg, spec.key), on_commit = change})
         end
     end
     -- Rows of a mod's rules; paint() shows the current values and whether they can be changed.
@@ -36,7 +36,7 @@ return function(R, C, U, I, B)
             end
         end
         local function paint()
-            for key, set in pairs(setters) do set(B.shown(pkg, key)) end
+            for key, set in pairs(setters) do set(B.shown(pkg, key), B.base(pkg, key)) end
             for _, widget in ipairs(controls) do if R.valid(widget) then widget:SetIsEnabled(B.editable()) end end
         end
         return controls, paint

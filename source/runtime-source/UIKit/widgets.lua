@@ -228,6 +228,21 @@ return function(R, C, U, I)
         options(widget, opts)
         return widget, set
     end
+    -- An icon button: the game's button with a picture instead of a caption, lit like an active
+    -- tab while on. opts: image (a texture), size (px, default 30), tooltip, on_click, active.
+    -- set(on) lights it or not; its picture (an Image) third.
+    function U.icon(parent, opts)
+        local widget = U.button(parent, {label = '', tooltip = opts.tooltip, on_click = opts.on_click})
+        local tree = I.owner(parent).screen.WidgetTree
+        local box = StaticConstructObject(I.object('/Script/UMG.SizeBox'), tree)
+        box:SetWidthOverride(opts.size or 30); box:SetHeightOverride(opts.size or 30)
+        local image = StaticConstructObject(I.object('/Script/UMG.Image'), tree)
+        if opts.image then image:SetBrushFromTexture(opts.image, false) end
+        box:SetContent(image)
+        widget.MyButton:SetContent(box)
+        widget:SetActiveState(opts.active == true)
+        return widget, function(on) widget:SetActiveState(on == true) end, image
+    end
     -- A checkbox row is of its screen's kind: the game's plain rows on Custom Match and the Creative
     -- host screen, rows with a reset button elsewhere (rules pages, Settings). The callers never
     -- choose. opts.columns (the label and the box at the two ends of a narrow row) and opts.box (the
@@ -259,8 +274,9 @@ return function(R, C, U, I)
         local record = I.action(widget, {value = opts.value, change = opts.on_change})
         -- (a row with a reset button shows it while the value is not the default: the game's own check, as
         -- a slider's - live VM2 11-21 a rule reset by Reset all kept its reset button)
-        local function set(value)
+        local function set(value, default)
             record.value = value
+            if default ~= nil then widget.DefaultBoolValue = default end
             widget:SetIsCheckedWithoutEvent(value)
             if not plain then widget:CheckDefaultToUpdateUI() end
         end
@@ -281,9 +297,13 @@ return function(R, C, U, I)
         widget.MinimumValue, widget.MaximumValue, widget.StepSize = lo, hi, step
         widget.bRoundToIntegers, widget.UIMultiplyFactor = opts.kind == 'int', 1
         widget.bTimeValueInSeconds, widget.ValueSuffix = false, FText(opts.suffix or '')
-        local default = opts.default == nil and opts.value or opts.default
-        widget.DefaultFloatValue = default == 'infinite' and hi or default
-        widget.DefaultValueIndicator:SetValue((widget.DefaultFloatValue - lo) / (hi - lo))
+        local default
+        local function compare(value)
+            default = value
+            widget.DefaultFloatValue = default == 'infinite' and hi or default
+            widget.DefaultValueIndicator:SetValue((widget.DefaultFloatValue - lo) / (hi - lo))
+        end
+        compare(opts.default == nil and opts.value or opts.default)
         options(widget, opts)
         local record = I.action(widget, {value = opts.value})
         -- The slider covers the usual range; the field takes anything from input_min to input_max.
@@ -313,7 +333,10 @@ return function(R, C, U, I)
             if opts.kind == 'int' and number % 1 ~= 0 then return end
             return number
         end
-        local function set(value) record.value = value; paint() end
+        local function set(value, against)
+            if against ~= nil and against ~= default then compare(against) end
+            record.value = value; paint()
+        end
         record.edit = function(value, dragging)
             local parsed = parse(value, dragging)
             if parsed ~= nil and parsed ~= record.value then

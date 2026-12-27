@@ -154,6 +154,8 @@ slider_record.commit('100');assert(slider.InputField.text=='100' and changes[#ch
 slider_record.commit('255');assert(slider.InputField.text=='255' and changes[#changes]==255)
 slider_record.commit('256');assert(slider.InputField.text=='255')
 slider_record.reset();assert(slider.InputField.text=='3')
+-- (a row compared with another value from then on: its mark and its reset follow - a guest's rules, the host's)
+set_slider(5,7);assert(slider.DefaultFloatValue==7 and slider.InputField.text=='5');slider_record.reset();assert(slider.InputField.text=='7');set_slider(4,3);slider_record.reset();assert(slider.InputField.text=='3')
 -- (the game's own check - is it the default? - reads the real value, past the slider's end too: TODO 414)
 local below=U.slider(parent,{label='Extra',min=0,max=10,input_min=-4,kind='int',value=0,default=0,on_change=function(v) changes[#changes+1]=v end})
 I.actions[below.id].commit('-4');assert(below.InputField.text=='-4' and below.RealValue==-4 and changes[#changes]==-4)

@@ -19,13 +19,15 @@
 --   K.get(pkg, key)                the value in force (the host's; a guest's copy of the host's)
 --   K.shown(pkg, key)              the value the rules screens show (the host's edits; a guest: the
 --                                  host's, or their own rules in "My rules")
+--   K.base(pkg, key)               the value a screen's row is compared with and reset to: the rule's
+--                                  initial one; in "My rules" the host's
 --   K.set(pkg, key, value)         a change from a rules screen (the host's, or a guest's own rules)
 --   K.editable()                   whether the rules screens may change rules now
---   K.mine(on)                     a guest's view: their own rules (true) or the match's
+--   K.mine(on)                     a guest's view: their own rules (true) or the match's; without on: which it is
 --   K.specs(pkg), K.packages(), K.on_change(fn(pkg, key)),
 --   K.on_declare(fn(pkg, specs))   (also for mods declared before)
 --   K.apply()                      the edited rules come into force (a hosted session's start and each match's do it)
---   K.reset(page)                  the rules the screens may change back to their initial values: all, or
+--   K.reset(page)                  the rules the screens may change back to their base values: all, or
 --                                  those shown on one page ('skill:<type>', 'powerup:<type>', ...)
 --   K.sections(), K.load_sections(value, why)  every mod's rules as sections (pkg -> its changed values)
 --                                  and back (a mod with no section: its defaults) - rules files and codes,
@@ -36,7 +38,7 @@ return function(R, C, B)
     local edited = {}      -- pkg -> key -> value (the host's)
     local active = {}      -- pkg -> key -> value in force (the host's)
     local remote = {}      -- pkg -> key -> value (a guest's copy of the host's active)
-    local draft = {}       -- pkg -> key -> value (a guest's own rules)
+    local draft = {}       -- pkg -> key -> value (a guest's own rules, where they differ from the host's)
     local mine = false
     local listeners, declares = {}, {}
 
@@ -115,12 +117,28 @@ return function(R, C, B)
     end
 
     function B.get(pkg, key) return value(host() and active or remote, pkg, key) end
+    -- (live 27.12: "My rules" began at the defaults here and at the host's on the game's own pages: an offer
+    -- of one change took the host's mod rules back to their defaults)
     function B.shown(pkg, key)
         if host() then return value(edited, pkg, key) end
-        return value(mine and draft or remote, pkg, key)
+        local own = mine and draft[pkg] and draft[pkg][key]
+        if mine and own ~= nil then return own end
+        return value(remote, pkg, key)
+    end
+    function B.base(pkg, key)
+        if host() or not mine then return declared[pkg].by[key].initial end
+        return value(remote, pkg, key)
+    end
+    local function own(pkg, key, v)
+        if v == value(remote, pkg, key) then v = nil end
+        draft[pkg] = draft[pkg] or {}
+        draft[pkg][key] = v
     end
     function B.editable() return host() or mine end
-    function B.mine(on) mine = on == true; for pkg in pairs(declared) do changed(pkg) end end
+    function B.mine(on)
+        if on ~= nil then mine = on == true; for pkg in pairs(declared) do changed(pkg) end end
+        return mine
+    end
     -- In force at once: a live rule, or any rule where the game lets the host edit rules in play.
     local function liveNow(spec)
         if spec.live then return true end
@@ -130,14 +148,13 @@ return function(R, C, B)
     function B.set(pkg, key, v)
         local spec = assert(declared[pkg] and declared[pkg].by[key], 'no rule ' .. pkg .. '.' .. key)
         assert(B.valid(spec, v), 'not an acceptable value for ' .. spec.label)
-        if v == spec.initial then v = nil end
         if not host() then
             assert(mine, 'a guest changes only their own rules')
-            draft[pkg] = draft[pkg] or {}
-            draft[pkg][key] = v
+            own(pkg, key, v)
             changed(pkg, key)
             return
         end
+        if v == spec.initial then v = nil end
         edited[pkg][key] = v
         if liveNow(spec) then active[pkg][key] = v; publish() end
         changed(pkg, key)
@@ -153,14 +170,25 @@ return function(R, C, B)
     -- A mod's rules as a section (non-initial values) and back: files, codes, memory. A guest's
     -- section is their own rules in "My rules", else the host's.
     function B.section(pkg)
-        local source = host() and edited or (mine and draft or remote)
         local out = {}
-        for k, v in pairs(source[pkg] or {}) do out[k] = v end
+        for _, spec in ipairs(declared[pkg].list) do
+            local v = B.shown(pkg, spec.key)
+            if v ~= spec.initial then out[spec.key] = v end
+        end
         return out
     end
     function B.load(pkg, section)
         if not declared[pkg] then return end
-        if not host() then draft[pkg] = clean(pkg, section); changed(pkg); return end
+        if not host() then
+            section = clean(pkg, section)
+            for _, spec in ipairs(declared[pkg].list) do
+                local v = section[spec.key]
+                if v == nil then v = spec.initial end
+                own(pkg, spec.key, v)
+            end
+            changed(pkg)
+            return
+        end
         edited[pkg] = clean(pkg, section)
         for key, spec in pairs(declared[pkg].by) do if liveNow(spec) then active[pkg][key] = edited[pkg][key] end end
         publish()
@@ -193,7 +221,7 @@ return function(R, C, B)
         if not B.editable() then return end
         for _, pkg in ipairs(order) do
             for _, spec in ipairs(declared[pkg].list) do
-                if not spec.setup and (page == nil or spec.page == page) then B.set(pkg, spec.key, spec.initial) end
+                if not spec.setup and (page == nil or spec.page == page) then B.set(pkg, spec.key, B.base(pkg, spec.key)) end
             end
         end
     end

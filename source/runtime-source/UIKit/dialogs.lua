@@ -23,10 +23,14 @@ return function(R, C, U, I)
         end
         local master = gi.MenuUIManager.MasterScreen
         if not R.valid(master) then master = nil end
-        return {master = master, pc = pc, gi = gi, mode = name, cursor = pc.bShowMouseCursor, focus = focus,
+        return {by = last, master = master, pc = pc, gi = gi, mode = name, cursor = pc.bShowMouseCursor, focus = focus,
             lock = (name ~= 'IM_GameOnly' and pc.bShowMouseCursor) and 0 or (last and last.lock or 0), hide = last and last.hide or false}
     end
+    -- Gives the input back as the snapshot has it. (A player gone with their world has none to get back; the
+    -- game's screens in it may be gone by now.)
     function I.restore(saved)
+        if not R.valid(saved.pc) then return end
+        saved.focus, saved.master = R.valid(saved.focus), R.valid(saved.master)
         local library = I.object(umg)
         -- (never drag a stale LockAlways / LockInFullscreen into a cursor-visible UI/menu mode)
         local lock = saved.cursor and 0 or (saved.lock or 0)
@@ -36,6 +40,7 @@ return function(R, C, U, I)
         saved.pc.bShowMouseCursor = saved.cursor
         if saved.master then saved.master.RefreshInitialFocus = false end
         if saved.focus then saved.focus:SetUserFocus(saved.pc); saved.focus:SetKeyboardFocus() else library:SetFocusToGameViewport() end
+        last = saved.by
     end
     -- The input stack: whoever takes the input (a dialog, a tool window) holds it with the input as it
     -- was (a snapshot). Let go on top, that input comes back; let go under another holder, that holder
@@ -44,12 +49,25 @@ return function(R, C, U, I)
     -- close sets the input).
     local held = {}
     function I.hold(saved) local h = {saved = saved}; held[#held + 1] = h; return h end
+    -- A tool window takes the input: the mouse for its controls, the keys stay the game's. Where the game sets the
+    -- input itself while the window is open (a menu opens or closes, a round ends), the game's is the one in force
+    -- from then on: what the window found is out of date and does not come back (Anium's report of 26.12: opened
+    -- over the pause menu, closed long after it).
+    function I.take(pc)
+        local h = I.hold(I.snapshot())
+        I.object(umg):SetInputMode_GameAndUIEx(pc, nil, 0, false, false)
+        pc.bShowMouseCursor = true
+        h.taken = last
+        return h
+    end
+    local function took(h, input) return h.taken == nil or h.taken == input end
     function I.release(h, how)
         for i, other in ipairs(held) do
             if other == h then
                 table.remove(held, i)
-                if held[i] then held[i].saved = h.saved
-                elseif how == 'now' then I.restore(h.saved)
+                local above = held[i]
+                if above then if took(h, above.saved.by) then above.saved = h.saved end
+                elseif how == 'now' then if took(h, last) then I.restore(h.saved) end
                 elseif how == 'later' then I.restore_after_close(h.saved) end
                 return
             end
@@ -59,10 +77,7 @@ return function(R, C, U, I)
         if cancel_restore then cancel_restore() end
         cancel_restore = R.next_frame(function()
             cancel_restore = nil
-            if R.valid(saved.pc) then
-                if not R.valid(saved.focus) then saved.focus = nil end
-                I.restore(saved)
-            end
+            I.restore(saved)
         end)
     end
     for _, mode in ipairs({'GameOnly', 'UIOnlyEx', 'GameAndUIEx'}) do

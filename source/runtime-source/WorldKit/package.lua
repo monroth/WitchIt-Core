@@ -15,5 +15,9 @@ return function(R,C)
     dofile(dir..'gizmo.lua')(R,C,K)
     dofile(dir..'paint.lua')(R,C,K)
     dofile(dir..'shapes.lua')(R,C,K,M)
+    -- The colour window (UIKit's) is about the selection: another selection closes it, and a press on it is no click in
+    -- the level (live 11-20: it deselected the object whose colour it was).
+    K.on_selection(R.packages.UIKit.close_colour)
+    K.blockWorld(R.packages.UIKit.over_colour)
     return K
 end
